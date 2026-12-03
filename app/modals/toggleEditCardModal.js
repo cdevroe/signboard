@@ -624,8 +624,25 @@ function filePathToRendererUrl(filePath) {
     }
 
     const forwardPath = normalized.replace(/\\/g, '/');
-    const prefixedPath = forwardPath.startsWith('/') ? forwardPath : `/${forwardPath}`;
-    return `file://${encodeURI(prefixedPath)}`;
+    const encodeSegments = (raw) => raw.split('/').map((segment, index) => (
+        index === 0 && /^[A-Za-z]:$/.test(segment)
+            ? segment
+            : encodeURIComponent(segment)
+    )).join('/');
+
+    if (forwardPath.startsWith('//')) {
+        const withoutSlashes = forwardPath.replace(/^\/+/, '');
+        const firstSlash = withoutSlashes.indexOf('/');
+        if (firstSlash === -1) {
+            return `file://${encodeURIComponent(withoutSlashes)}`;
+        }
+        const host = withoutSlashes.slice(0, firstSlash);
+        const rest = withoutSlashes.slice(firstSlash + 1);
+        return `file://${host}/${encodeSegments(rest)}`;
+    }
+
+    const withoutLeadingSlash = forwardPath.startsWith('/') ? forwardPath.slice(1) : forwardPath;
+    return `file:///${encodeSegments(withoutLeadingSlash)}`;
 }
 
 function appendLinkedObjectIcon(parent, linkedObject) {
@@ -1091,14 +1108,19 @@ async function refreshActiveCardEditorFromDiskIfClean() {
     const cardEditorTitle = document.getElementById('cardEditorTitle');
     const editorTextarea = document.querySelector('#cardEditorOverType .overtype-input');
 
+    // Never hold isApplyingExternalEditorRefresh across async metadata IPCs, or user typing would be dropped.
+    await renderActiveEditorMetadata(card.frontmatter, card.timestamps);
+
+    if (!isActiveEditorUnchangedFromDisk() || getActiveEditorCardPath() !== cardPath) {
+        return false;
+    }
+
     isApplyingExternalEditorRefresh = true;
     try {
         setEditorFrontmatter(card.frontmatter);
         if (cardEditorTitle) {
             cardEditorTitle.textContent = card.frontmatter.title || '';
         }
-
-        await renderActiveEditorMetadata(card.frontmatter, card.timestamps);
 
         if (activeCardEditorInstance && typeof activeCardEditorInstance.setValue === 'function') {
             activeCardEditorInstance.setValue(card.body);
@@ -2487,7 +2509,11 @@ function setupTaskLineDueDateControls(editor) {
     };
 }
 
+let cardEditorOpenRequestId = 0;
+
 async function toggleEditCardModal(cardPath, options = {}) {
+    cardEditorOpenRequestId += 1;
+    const openRequestId = cardEditorOpenRequestId;
     const shouldOpenDueDatePicker = Boolean(options && options.openDueDatePicker);
     const shouldFocusNotes = Boolean(options && options.focusNotes);
     const modalEditCard = document.getElementById('modalEditCard');
@@ -2495,9 +2521,15 @@ async function toggleEditCardModal(cardPath, options = {}) {
     destroyCardEditorBodyUrlControls();
 
     const card = await window.board.readCard(cardPath);
+    if (openRequestId !== cardEditorOpenRequestId) {
+        return;
+    }
 
     const cardEditorCardPath = document.getElementById('cardEditorCardPath');
     const cardID = await window.board.getCardID(cardPath);
+    if (openRequestId !== cardEditorOpenRequestId) {
+        return;
+    }
     const cardEditorCardID = document.getElementById('cardEditorCardID');
     cardEditorCardID.textContent = cardID;
     cardEditorCardID.setAttribute('aria-label', `Open card file ${cardID}`);
@@ -2517,10 +2549,10 @@ async function toggleEditCardModal(cardPath, options = {}) {
     cardEditorTitle.textContent = card.frontmatter.title || '';
     cardEditorCardDatesDisplay.textContent = '';
     setDueDateVisualClass(cardEditorSetDatesLink, '');
-    setEditorLabelDisplay(card.frontmatter.labels);
-    renderCardEditorRelatedNotes(card.frontmatter);
-    renderCardEditorTimestamps(card.timestamps);
-    await renderActiveEditorMetadata(card.frontmatter);
+    await renderActiveEditorMetadata(card.frontmatter, card.timestamps);
+    if (openRequestId !== cardEditorOpenRequestId) {
+        return;
+    }
 
     const [editor] = new OverType('#cardEditorOverType', {
         value: card.body,
@@ -2542,7 +2574,6 @@ async function toggleEditCardModal(cardPath, options = {}) {
         OverType.setTheme(customOverTypeThemes.light);
     }
 
-    editor.setValue(card.body);
     removeViewModeToolbarButton(editor);
     editor.container.classList.remove('preview-mode');
     editor.container.classList.remove('plain-mode');
@@ -2554,11 +2585,19 @@ async function toggleEditCardModal(cardPath, options = {}) {
         if ( e.code == 'Enter' ) { e.preventDefault(); return; }
     };
 
+    const triggerTitleSave = async () => {
+        const cardEditorContents = document.getElementsByClassName('overtype-input');
+        if (cardEditorContents[0]) {
+            await handleNotesSave(cardEditorContents[0].value, false);
+        }
+    };
+
     cardEditorTitle.onkeyup = async (e) => {
         if ( e.code == 'Enter' ) { e.preventDefault(); return; }
-
-        const cardEditorContents = document.getElementsByClassName('overtype-input');
-        await handleNotesSave(cardEditorContents[0].value,false);
+        await triggerTitleSave();
+    };
+    cardEditorTitle.oninput = async () => {
+        await triggerTitleSave();
     };
 
     const openDatesPickerControl = async (e) => {
@@ -5354,12 +5393,20 @@ async function handleClickDuplicateCard( e ) {
     e.stopPropagation();
     const cardEditorCardPath = document.getElementById('cardEditorCardPath');
 
-    const card = await window.board.readCard(cardEditorCardPath.value);
+    if (typeof flushEditorSaveIfNeeded === 'function') {
+        await flushEditorSaveIfNeeded();
+    }
 
-    let currentCardName = await window.board.getCardFileName(cardEditorCardPath.value);
-    let newCardName = '999' + currentCardName.slice(3,currentCardName.length).slice(0, -8) + await rand5() + '.md';
+    const sourcePath = cardEditorCardPath.value;
+    const card = await window.board.readCard(sourcePath);
 
-    let newCardPath = cardEditorCardPath.value.replace( currentCardName, newCardName );
+    let currentCardName = await window.board.getCardFileName(sourcePath);
+    let newCardName = '999' + currentCardName.slice(3, currentCardName.length).slice(0, -8) + await rand5() + '.md';
+
+    const lastNameIndex = sourcePath.lastIndexOf(currentCardName);
+    let newCardPath = lastNameIndex >= 0
+        ? `${sourcePath.slice(0, lastNameIndex)}${newCardName}${sourcePath.slice(lastNameIndex + currentCardName.length)}`
+        : sourcePath.replace(currentCardName, newCardName);
 
     const duplicatedFrontmatterSource = {
         ...card.frontmatter,
@@ -5386,8 +5433,18 @@ async function handleClickDuplicateCard( e ) {
         body: card.body,
     });
 
-    await closeAllModals(createCloseAllModalsRequest(), { rerender: true });
-    await toggleEditCardModal(newCardPath);
+    await closeAllModals(createCloseAllModalsRequest(), {
+        rerender: true,
+        preservePlannerCardContext: true,
+    });
+    try {
+        await toggleEditCardModal(newCardPath);
+    } catch (error) {
+        if (typeof restorePlannerCardContext === 'function') {
+            await restorePlannerCardContext().catch(() => {});
+        }
+        throw error;
+    }
     if (typeof announceSignboardStatus === 'function') {
         announceSignboardStatus(`Duplicated card "${copiedFrontmatter.title || 'Untitled'}".`);
     }

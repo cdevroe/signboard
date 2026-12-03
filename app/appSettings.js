@@ -356,12 +356,16 @@ async function loadAppSettings() {
 }
 
 async function migrateAppSettingsFromOpenBoards() {
+  const loadedSettings = await loadAppSettings();
+  if (loadedSettings && loadedSettings.migration && loadedSettings.migration.boardSettingsMigrated) {
+    return;
+  }
+
   if (
     !window.electronAPI ||
     typeof window.electronAPI.migrateAppSettingsFromBoard !== 'function' ||
     typeof getStoredOpenBoards !== 'function'
   ) {
-    await loadAppSettings();
     return;
   }
 
@@ -375,25 +379,23 @@ async function migrateAppSettingsFromOpenBoards() {
       let migratedSettings = null;
       for (const boardRoot of openBoards) {
         const result = await window.electronAPI.migrateAppSettingsFromBoard(boardRoot);
-        if (!migratedSettings && result && result.settings) {
+        if (result && result.settings) {
           migratedSettings = result.settings;
+          if (result.settings.migration && result.settings.migration.boardSettingsMigrated) {
+            break;
+          }
         }
       }
 
       if (migratedSettings) {
         applyAppSettings(migratedSettings);
         renderAppSettingsControls();
-        if (getAppAiSettings().enabled) {
-          refreshAppAiOllamaModels();
-        }
         return;
       }
     } catch (error) {
       console.warn('Unable to migrate app settings from board settings.', error);
     }
   }
-
-  await loadAppSettings();
 }
 
 function renderAppSettingsControls() {

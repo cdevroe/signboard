@@ -41,6 +41,7 @@ jobs:
           npm run test:editor-paths
           npm run test:board-refresh
           npm run test:board-card-metadata
+          npm run test:speed-reliability
       - name: Prepare isolated Electron desktop
         run: |
           sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
@@ -102,7 +103,7 @@ jobs:
         shell: bash
         run: |
           failed=0
-          for suite in maintenance mcp automation-parity desktop-cli card-ordering board-snapshot board-duplication archive obsidian-integration import-trello import-obsidian import-tasksmd app-settings update-release-notes update-errors packaging-config; do
+          for suite in maintenance speed-reliability mcp automation-parity desktop-cli card-ordering board-snapshot board-duplication archive obsidian-integration import-trello import-obsidian import-tasksmd app-settings update-release-notes update-errors packaging-config; do
             npm run "test:$suite" || failed=1
           done
           exit "$failed"
