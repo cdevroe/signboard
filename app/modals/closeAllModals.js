@@ -23,9 +23,9 @@ function resetCardEditorModalState() {
         cardEditorCardMetadata.value = '';
     }
 
-    const cardEditorCardDueDateDisplay = document.getElementById('cardEditorCardDueDateDisplay');
-    if (cardEditorCardDueDateDisplay) {
-        cardEditorCardDueDateDisplay.textContent = '';
+    const cardEditorCardDatesDisplay = document.getElementById('cardEditorCardDatesDisplay');
+    if (cardEditorCardDatesDisplay) {
+        cardEditorCardDatesDisplay.textContent = '';
     }
 
     const cardEditorCardLabels = document.getElementById('cardEditorCardLabels');
@@ -297,6 +297,10 @@ async function closeAllModals(e, options = {}){
     }
 
     if (boardSettingsClosed) boardColorSchemePicker.close();
+
+    if (typeof closeCardDatePopover === 'function') {
+        closeCardDatePopover();
+    }
 
     if (editModalClosed) {
         if (typeof destroyTaskLineDueDateControls === 'function') {

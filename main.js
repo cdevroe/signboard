@@ -13,6 +13,9 @@ const fsPromises = fs.promises;
 const http = require('http');
 const path = require('path');
 const { renameManagedDirectory } = require('./lib/directoryRename');
+const { atomicWriteFile } = require('./lib/atomicFile');
+const { mapFileReads } = require('./lib/fileReadQueue');
+const { withFileTransaction } = require('./lib/fileTransaction');
 const { pathToFileURL } = require('url');
 const cardFrontmatter = require('./lib/cardFrontmatter');
 const { readCardWithTimestamps } = require('./lib/cardTimestamps');
@@ -52,7 +55,7 @@ const {
 const { formatLocalIsoDate } = require('./shared/localDate');
 const { formatReleaseNotesForDialog } = require('./lib/updateReleaseNotes');
 const { inspectDebianPackageFile, inspectPacmanPackageFile } = require('./lib/releaseArtifactValidation');
-const { installPacmanPackage, isPacmanPackagePath } = require('./lib/linuxPackageInstaller');
+const { installPacmanPackageAsync, isPacmanPackagePath } = require('./lib/linuxPackageInstaller');
 const {
   getInvalidLinuxPackagePresentation,
   getUpdaterErrorPresentation,
@@ -235,7 +238,7 @@ function isPathInsideRoot(rootPath, targetPath) {
   }
 
   const relative = path.relative(normalizedRoot, normalizedTarget);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function getTrustedBoardRootsPath() {
@@ -429,10 +432,45 @@ function clearListWatchers(watchState) {
   watchState.listWatchers.clear();
 }
 
+function invalidateExternalPublishedCalendarCache() {
+  if (typeof externalPublishedCalendarFeedCache === 'object' && externalPublishedCalendarFeedCache) {
+    externalPublishedCalendarFeedCache.builtAt = 0;
+  }
+}
+
 function bumpBoardWatchToken(watchState) {
   if (watchState) {
     watchState.changeToken += 1;
   }
+  invalidateExternalPublishedCalendarCache();
+}
+
+const IGNORED_WATCH_BASENAMES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini']);
+
+function shouldIgnoreWatchedFilename(rawFilename) {
+  if (!rawFilename) {
+    return false;
+  }
+
+  const normalized = String(rawFilename).replace(/\\/g, '/');
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 0) {
+    return false;
+  }
+
+  const baseName = segments[segments.length - 1];
+  const lowerBase = baseName.toLowerCase();
+  if (
+    IGNORED_WATCH_BASENAMES.has(lowerBase) ||
+    lowerBase.endsWith('.tmp') ||
+    lowerBase.endsWith('.sb-lock') ||
+    lowerBase.endsWith('.sb-lock.reap') ||
+    lowerBase === '.signboard-list-order.json'
+  ) {
+    return true;
+  }
+
+  return segments.some((segment) => segment.startsWith('.'));
 }
 
 function attachDirectoryWatcher(directoryPath, onChange, options = {}) {
@@ -445,7 +483,10 @@ function attachDirectoryWatcher(directoryPath, onChange, options = {}) {
   }
 
   try {
-    const watcher = fs.watch(directoryPath, watchOptions, () => {
+    const watcher = fs.watch(directoryPath, watchOptions, (_eventType, filename) => {
+      if (options.filterNoise === true && shouldIgnoreWatchedFilename(filename)) {
+        return;
+      }
       onChange();
     });
 
@@ -466,17 +507,28 @@ async function refreshBoardListWatchers(watchState) {
     return;
   }
 
+  const expectedRoot = watchState.activeRoot;
+  const expectedGeneration = watchState.generation || 0;
+
   let entries = [];
   try {
-    entries = await fsPromises.readdir(watchState.activeRoot, { withFileTypes: true });
+    entries = await fsPromises.readdir(expectedRoot, { withFileTypes: true });
   } catch {
+    return;
+  }
+
+  if (
+    watchState.activeRoot !== expectedRoot ||
+    (watchState.generation || 0) !== expectedGeneration ||
+    watchState.usingRecursiveRootWatch
+  ) {
     return;
   }
 
   const expectedListPaths = new Set(
     entries
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => normalizeAbsolutePath(path.join(watchState.activeRoot, entry.name))),
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => normalizeAbsolutePath(path.join(expectedRoot, entry.name))),
   );
 
   for (const [listPath, watcher] of watchState.listWatchers.entries()) {
@@ -493,7 +545,7 @@ async function refreshBoardListWatchers(watchState) {
 
     const watcher = attachDirectoryWatcher(listPath, () => {
       bumpBoardWatchToken(watchState);
-    });
+    }, { filterNoise: true });
 
     if (watcher) {
       watchState.listWatchers.set(listPath, watcher);
@@ -520,6 +572,7 @@ async function stopBoardWatchForState(watchState) {
     return { ok: true };
   }
 
+  watchState.generation = (watchState.generation || 0) + 1;
   clearBoardRescanTimer(watchState);
   clearListWatchers(watchState);
   closeWatcher(watchState.rootWatcher);
@@ -551,9 +604,18 @@ async function startBoardWatchForSender(sender, boardRoot) {
   await stopBoardWatchForState(watchState);
 
   watchState.activeRoot = normalizedRoot;
+  const watchGeneration = watchState.generation || 0;
   const onRootWatchChange = () => {
     bumpBoardWatchToken(watchState);
     scheduleBoardWatchRescan(watchState);
+  };
+  const onRootWatchError = () => {
+    if ((watchState.generation || 0) !== watchGeneration) {
+      return;
+    }
+    closeWatcher(watchState.rootWatcher);
+    watchState.rootWatcher = null;
+    onRootWatchChange();
   };
 
   let rootWatcher = null;
@@ -562,7 +624,8 @@ async function startBoardWatchForSender(sender, boardRoot) {
   if (SUPPORTS_RECURSIVE_WATCH) {
     rootWatcher = attachDirectoryWatcher(normalizedRoot, onRootWatchChange, {
       recursive: true,
-      onError: onRootWatchChange,
+      filterNoise: true,
+      onError: onRootWatchError,
     });
 
     if (rootWatcher) {
@@ -572,7 +635,8 @@ async function startBoardWatchForSender(sender, boardRoot) {
 
   if (!rootWatcher) {
     rootWatcher = attachDirectoryWatcher(normalizedRoot, onRootWatchChange, {
-      onError: onRootWatchChange,
+      filterNoise: true,
+      onError: onRootWatchError,
     });
   }
 
@@ -945,8 +1009,45 @@ async function tryCacheFaviconFromUrl(iconUrl, cacheBaseName) {
   const cacheDir = getLinkedObjectIconCacheDir();
   await fsPromises.mkdir(cacheDir, { recursive: true });
   const iconPath = path.join(cacheDir, `${cacheBaseName}${getFaviconExtension(contentType)}`);
-  await fsPromises.writeFile(iconPath, Buffer.from(arrayBuffer));
+  await atomicWriteFile(iconPath, Buffer.from(arrayBuffer));
   return iconPath;
+}
+
+const LINKED_OBJECT_HTML_MAX_BYTES = 64 * 1024;
+
+async function readResponseTextBounded(response, maxBytes = LINKED_OBJECT_HTML_MAX_BYTES) {
+  if (!response || !response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    return text.slice(0, maxBytes);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let output = '';
+  let bytesRead = 0;
+
+  try {
+    while (bytesRead < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value) {
+        const remaining = maxBytes - bytesRead;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        bytesRead += slice.byteLength;
+        output += decoder.decode(slice, { stream: true });
+        if (output.includes('</head>')) {
+          break;
+        }
+      }
+    }
+    output += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+
+  return output;
 }
 
 async function cacheFaviconForUrl(url) {
@@ -986,7 +1087,7 @@ async function cacheFaviconForUrl(url) {
       },
     });
     if (pageResponse && pageResponse.ok && String(pageResponse.headers.get('content-type') || '').includes('html')) {
-      const html = await pageResponse.text();
+      const html = await readResponseTextBounded(pageResponse);
       const iconMatch = html.match(/<link[^>]+rel=["'][^"']*(?:icon|apple-touch-icon)[^"']*["'][^>]*>/i);
       const hrefMatch = iconMatch && iconMatch[0].match(/\shref=["']([^"']+)["']/i);
       if (hrefMatch && hrefMatch[1]) {
@@ -1576,22 +1677,25 @@ function normalizeCardFrontmatterForBoardPath(sender, cardPath, frontmatter = {}
 
 async function refreshCardSignboardMetadata(boardRoot, cardPath) {
   if (!isBoardCardPath(boardRoot, cardPath)) {
-    return null;
+    return { frontmatter: null, updated: false };
   }
 
-  const card = await cardFrontmatter.readCard(cardPath);
+  const originalRaw = await fsPromises.readFile(cardPath, 'utf8');
+  const parsed = cardFrontmatter.parseCardContent(originalRaw);
+  const currentFrontmatter = cardFrontmatter.normalizeFrontmatter(parsed.frontmatter);
   const nextFrontmatter = obsidianIntegration.normalizeSignboardCardFrontmatter({
     boardRoot,
     cardPath,
-    frontmatter: card.frontmatter,
+    frontmatter: currentFrontmatter,
   });
+  const nextSerialized = cardFrontmatter.serializeCard(nextFrontmatter, parsed.body, cardPath);
 
-  await cardFrontmatter.writeCard(cardPath, {
-    frontmatter: nextFrontmatter,
-    body: card.body,
-  });
+  if (nextSerialized === originalRaw) {
+    return { frontmatter: nextFrontmatter, updated: false };
+  }
 
-  return nextFrontmatter;
+  await atomicWriteFile(cardPath, nextSerialized, 'utf8');
+  return { frontmatter: nextFrontmatter, updated: true };
 }
 
 async function refreshBoardSignboardMetadata(boardRoot) {
@@ -1601,16 +1705,20 @@ async function refreshBoardSignboardMetadata(boardRoot) {
   }
 
   const listNames = await listBoardDirectories(normalizedBoardRoot);
-  let cardsUpdated = 0;
+  const cardPaths = [];
 
   for (const listName of listNames) {
     const listPath = path.join(normalizedBoardRoot, listName);
     const cardFileNames = await listMarkdownCardFileNames(listPath);
     for (const cardFileName of cardFileNames) {
-      await refreshCardSignboardMetadata(normalizedBoardRoot, path.join(listPath, cardFileName));
-      cardsUpdated += 1;
+      cardPaths.push(path.join(listPath, cardFileName));
     }
   }
+
+  const results = await mapFileReads(cardPaths, (cardPath) => (
+    refreshCardSignboardMetadata(normalizedBoardRoot, cardPath)
+  ));
+  const cardsUpdated = results.filter((entry) => entry && entry.updated).length;
 
   return { cardsUpdated };
 }
@@ -1746,25 +1854,30 @@ async function adoptLegacyBoardRootsForSender(sender, boardRoots) {
   };
 }
 
+const boardNameCollator = new Intl.Collator(undefined, {
+  usage: 'sort',
+  sensitivity: 'base',
+  numeric: true,
+  ignorePunctuation: true,
+  localeMatcher: 'lookup',
+});
+
 async function listBoardDirectories(boardRoot, options = {}) {
   const includeArchive = options.includeArchive === true;
   const entries = await fsPromises.readdir(boardRoot, { withFileTypes: true });
   return entries
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
     .map((entry) => entry.name)
-    .filter((entryName) => includeArchive || entryName !== 'XXX-Archive');
+    .filter((entryName) => includeArchive || entryName !== 'XXX-Archive')
+    .sort((left, right) => boardNameCollator.compare(left, right));
 }
 
 async function listMarkdownCardFileNames(listPath) {
   const entries = await fsPromises.readdir(listPath, { withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .filter((entry) => entry.isFile() && !entry.name.startsWith('.') && entry.name.endsWith('.md'))
     .map((entry) => entry.name)
-    .sort((left, right) => left.localeCompare(right, undefined, {
-      numeric: true,
-      sensitivity: 'base',
-      ignorePunctuation: true,
-    }));
+    .sort((left, right) => boardNameCollator.compare(left, right));
 }
 
 function sanitizeImportedName(value) {
@@ -1953,49 +2066,23 @@ async function resolveSignboardOpenBoardProtocolLink(boardPath) {
   };
 }
 
-async function findCardInBoardRootBySignboardId(boardRoot, cardId) {
+async function scanBoardCardPathsForSignboardId(boardRoot, normalizedCardId) {
   const normalizedBoardRoot = normalizeBoardRootPath(boardRoot);
-  const normalizedCardId = String(cardId || '').trim();
   if (!normalizedBoardRoot || !normalizedCardId) {
-    return null;
+    return { match: null, fallbackCardPaths: [] };
   }
 
   let listEntries = [];
   try {
     listEntries = await fsPromises.readdir(normalizedBoardRoot, { withFileTypes: true });
   } catch {
-    return null;
+    return { match: null, fallbackCardPaths: [] };
   }
 
-  for (const listEntry of listEntries) {
-    if (!listEntry.isDirectory()) {
-      continue;
-    }
-
-    const listPath = path.join(normalizedBoardRoot, listEntry.name);
-    let cardEntries = [];
-    try {
-      cardEntries = await fsPromises.readdir(listPath, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    const filenameMatch = cardEntries.find((cardEntry) => (
-      cardEntry.isFile() &&
-      cardEntry.name.endsWith('.md') &&
-      obsidianIntegration.getCardFileId(cardEntry.name) === normalizedCardId
-    ));
-
-    if (filenameMatch) {
-      return {
-        boardRoot: normalizedBoardRoot,
-        cardPath: path.join(listPath, filenameMatch.name),
-      };
-    }
-  }
+  const fallbackCardPaths = [];
 
   for (const listEntry of listEntries) {
-    if (!listEntry.isDirectory()) {
+    if (!listEntry.isDirectory() || listEntry.name.startsWith('.')) {
       continue;
     }
 
@@ -2008,26 +2095,25 @@ async function findCardInBoardRootBySignboardId(boardRoot, cardId) {
     }
 
     for (const cardEntry of cardEntries) {
-      if (!cardEntry.isFile() || !cardEntry.name.endsWith('.md')) {
+      if (!cardEntry.isFile() || cardEntry.name.startsWith('.') || !cardEntry.name.endsWith('.md')) {
         continue;
       }
 
       const cardPath = path.join(listPath, cardEntry.name);
-      try {
-        const card = await cardFrontmatter.readCard(cardPath);
-        if (String(card.frontmatter.signboard_id || '').trim() === normalizedCardId) {
-          return {
+      if (obsidianIntegration.getCardFileId(cardEntry.name) === normalizedCardId) {
+        return {
+          match: {
             boardRoot: normalizedBoardRoot,
             cardPath,
-          };
-        }
-      } catch {
-        // Ignore malformed cards while resolving a deep link.
+          },
+          fallbackCardPaths: [],
+        };
       }
+      fallbackCardPaths.push({ boardRoot: normalizedBoardRoot, cardPath });
     }
   }
 
-  return null;
+  return { match: null, fallbackCardPaths };
 }
 
 async function resolveSignboardProtocolLink(candidateUrl) {
@@ -2040,16 +2126,45 @@ async function resolveSignboardProtocolLink(candidateUrl) {
     return resolveSignboardOpenBoardProtocolLink(parsed.boardPath);
   }
 
+  const normalizedCardId = String(parsed.cardId || '').trim();
   const trustedRoots = Array.from(readTrustedBoardRoots());
+  const fallbackCandidates = [];
+
+  // Pass 1: filename-only scan across all trusted boards before reading any card content.
   for (const boardRoot of trustedRoots) {
-    const match = await findCardInBoardRootBySignboardId(boardRoot, parsed.cardId);
-    if (match) {
+    const scan = await scanBoardCardPathsForSignboardId(boardRoot, normalizedCardId);
+    if (scan.match) {
       return {
         ok: true,
-        ...match,
+        ...scan.match,
         cardId: parsed.cardId,
       };
     }
+    fallbackCandidates.push(...scan.fallbackCardPaths);
+  }
+
+  // Pass 2: bounded frontmatter fallback for cards whose filename suffix does not match signboard_id.
+  let frontmatterMatch = null;
+  await mapFileReads(fallbackCandidates, async (candidate) => {
+    if (frontmatterMatch) {
+      return;
+    }
+    try {
+      const card = await cardFrontmatter.readCard(candidate.cardPath);
+      if (String(card.frontmatter.signboard_id || '').trim() === normalizedCardId && !frontmatterMatch) {
+        frontmatterMatch = candidate;
+      }
+    } catch {
+      // Ignore malformed cards while resolving a deep link.
+    }
+  });
+
+  if (frontmatterMatch) {
+    return {
+      ok: true,
+      ...frontmatterMatch,
+      cardId: parsed.cardId,
+    };
   }
 
   return {
@@ -2060,7 +2175,7 @@ async function resolveSignboardProtocolLink(candidateUrl) {
   };
 }
 
-async function dispatchSignboardProtocolUrl(candidateUrl) {
+async function dispatchSignboardProtocolUrl(candidateUrl, options = {}) {
   if (!parseSignboardProtocolUrl(candidateUrl)) return;
   // macOS URL delivery need not also deliver activate.
   const win = ensureMainWindowVisible();
@@ -2069,12 +2184,21 @@ async function dispatchSignboardProtocolUrl(candidateUrl) {
     return;
   }
 
+  if (!options.fromFinishLoad && win.webContents.isLoading()) {
+    pendingSignboardProtocolUrl = candidateUrl;
+    return;
+  }
+
   const resolved = await resolveSignboardProtocolLink(candidateUrl);
   if (!resolved) {
     return;
   }
 
-  if (win.webContents.isLoading()) {
+  if (win.isDestroyed()) {
+    return;
+  }
+
+  if (!options.fromFinishLoad && win.webContents.isLoading()) {
     pendingSignboardProtocolUrl = candidateUrl;
     return;
   }
@@ -2100,7 +2224,7 @@ async function flushPendingSignboardProtocolUrl() {
   const nextUrl = pendingSignboardProtocolUrl;
   pendingSignboardProtocolUrl = '';
   if (nextUrl) {
-    await dispatchSignboardProtocolUrl(nextUrl);
+    await dispatchSignboardProtocolUrl(nextUrl, { fromFinishLoad: true });
   }
 }
 
@@ -2490,7 +2614,9 @@ function createWindow() {
         });
         return { action: 'deny' };
       }
-      shell.openExternal(url);
+      shell.openExternal(url).catch((error) => {
+        console.error('Failed to open external URL.', error);
+      });
       return { action: 'deny' };
     }
 
@@ -2511,7 +2637,9 @@ function createWindow() {
         });
         return;
       }
-      shell.openExternal(url);
+      shell.openExternal(url).catch((error) => {
+        console.error('Failed to open external URL.', error);
+      });
     }
   });
 
@@ -2569,6 +2697,18 @@ function createWindow() {
     }
 
     mainWindow = null;
+
+    const now = Date.now();
+    recentRendererCrashTimestamps = recentRendererCrashTimestamps.filter((ts) => now - ts < 60000);
+    recentRendererCrashTimestamps.push(now);
+    if (recentRendererCrashTimestamps.length > 3) {
+      dialog.showErrorBox(
+        'Signboard stopped unexpectedly',
+        'The Signboard window crashed repeatedly. Please restart Signboard to continue.',
+      );
+      return;
+    }
+
     createWindow();
   });
 
@@ -2824,16 +2964,31 @@ function closeOmarchyThemeWatcher() {
   omarchyThemeWatcher = null;
 }
 
+let omarchyWatcherConsecutiveErrors = 0;
+let lastOmarchyFocusCheckAt = 0;
+let recentRendererCrashTimestamps = [];
+let externalPublishedCalendarApplyQueue = Promise.resolve();
+let externalPublishedCalendarFeedCache = {
+  feed: '',
+  etag: '',
+  builtAt: 0,
+  inFlight: null,
+};
+const EXTERNAL_CALENDAR_CACHE_TTL_MS = 3000;
+
 function scheduleOmarchyThemeRefresh() {
   if (omarchyThemeRefreshTimer) {
     clearTimeout(omarchyThemeRefreshTimer);
   }
+  const delayMs = omarchyWatcherConsecutiveErrors > 0
+    ? Math.min(5000, 120 * Math.pow(2, omarchyWatcherConsecutiveErrors))
+    : 120;
   omarchyThemeRefreshTimer = setTimeout(() => {
     omarchyThemeRefreshTimer = null;
     refreshOmarchyThemeStatus({ notify: true, restartWatcher: true }).catch((error) => {
       console.error('Unable to refresh the Omarchy theme.', error);
     });
-  }, 120);
+  }, delayMs);
 }
 
 function startOmarchyThemeWatcher() {
@@ -2846,8 +3001,20 @@ function startOmarchyThemeWatcher() {
   const themeDirectory = omarchyThemeStatus.themeDirectory ||
     omarchyTheme.getDefaultOmarchyThemeDirectory();
   const watchDirectory = path.dirname(themeDirectory);
-  omarchyThemeWatcher = attachDirectoryWatcher(watchDirectory, scheduleOmarchyThemeRefresh, {
-    onError: scheduleOmarchyThemeRefresh,
+  if (!fs.existsSync(watchDirectory)) {
+    return;
+  }
+  omarchyThemeWatcher = attachDirectoryWatcher(watchDirectory, () => {
+    omarchyWatcherConsecutiveErrors = 0;
+    scheduleOmarchyThemeRefresh();
+  }, {
+    onError: () => {
+      closeOmarchyThemeWatcher();
+      omarchyWatcherConsecutiveErrors += 1;
+      if (omarchyWatcherConsecutiveErrors <= 5) {
+        scheduleOmarchyThemeRefresh();
+      }
+    },
   });
 }
 
@@ -2885,19 +3052,56 @@ async function stopExternalPublishedCalendarServer() {
 
   await new Promise((resolve) => {
     server.close(() => resolve());
+    if (typeof server.closeIdleConnections === 'function') {
+      server.closeIdleConnections();
+    }
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
   });
 }
 
 async function createExternalPublishedCalendarFeed() {
-  const boardRoots = Array.from(readTrustedBoardRoots());
-  return buildExternalPublishedCalendarFeed({
-    boardRoots,
-    readBoardSettings: (boardRoot) => boardLabels.readBoardSettings(boardRoot, { ensureFile: false }),
-    listLists: (boardRoot) => listBoardDirectories(boardRoot),
-    listCards: (listPath) => listMarkdownCardFileNames(listPath),
-    readCard: (cardPath) => cardFrontmatter.readCard(cardPath),
-    getBoardName: (boardRoot) => path.basename(String(boardRoot || '').replace(/[\\/]+$/, '')),
-  });
+  const now = Date.now();
+  if (
+    externalPublishedCalendarFeedCache.feed &&
+    now - externalPublishedCalendarFeedCache.builtAt < EXTERNAL_CALENDAR_CACHE_TTL_MS
+  ) {
+    return {
+      feed: externalPublishedCalendarFeedCache.feed,
+      etag: externalPublishedCalendarFeedCache.etag,
+    };
+  }
+
+  if (externalPublishedCalendarFeedCache.inFlight) {
+    return externalPublishedCalendarFeedCache.inFlight;
+  }
+
+  const buildPromise = (async () => {
+    const boardRoots = Array.from(readTrustedBoardRoots());
+    const feed = await buildExternalPublishedCalendarFeed({
+      boardRoots,
+      readBoardSettings: (boardRoot) => boardLabels.readBoardSettings(boardRoot, { ensureFile: false }),
+      listLists: (boardRoot) => listBoardDirectories(boardRoot),
+      listCards: (listPath) => listMarkdownCardFileNames(listPath),
+      readCard: (cardPath) => cardFrontmatter.readCard(cardPath),
+      getBoardName: (boardRoot) => path.basename(String(boardRoot || '').replace(/[\\/]+$/, '')),
+    });
+    const etag = `"${createHash('sha1').update(feed, 'utf8').digest('hex')}"`;
+    externalPublishedCalendarFeedCache.feed = feed;
+    externalPublishedCalendarFeedCache.etag = etag;
+    externalPublishedCalendarFeedCache.builtAt = Date.now();
+    return { feed, etag };
+  })();
+
+  externalPublishedCalendarFeedCache.inFlight = buildPromise;
+  try {
+    return await buildPromise;
+  } finally {
+    if (externalPublishedCalendarFeedCache.inFlight === buildPromise) {
+      externalPublishedCalendarFeedCache.inFlight = null;
+    }
+  }
 }
 
 async function handleExternalPublishedCalendarRequest(request, response) {
@@ -2925,19 +3129,43 @@ async function handleExternalPublishedCalendarRequest(request, response) {
       return;
     }
 
-    const feed = request.method === 'HEAD' ? '' : await createExternalPublishedCalendarFeed();
+    if (request.method === 'HEAD') {
+      response.writeHead(200, {
+        'Cache-Control': 'no-store',
+        'Content-Disposition': 'inline; filename="signboard-external-published-calendar.ics"',
+        'Content-Type': 'text/calendar; charset=utf-8',
+      });
+      response.end('');
+      return;
+    }
+
+    const { feed, etag } = await createExternalPublishedCalendarFeed();
+    if (request.headers && request.headers['if-none-match'] === etag) {
+      response.writeHead(304, {
+        'Cache-Control': 'no-store',
+        ETag: etag,
+      });
+      response.end();
+      return;
+    }
+
     response.writeHead(200, {
       'Cache-Control': 'no-store',
       'Content-Disposition': 'inline; filename="signboard-external-published-calendar.ics"',
       'Content-Type': 'text/calendar; charset=utf-8',
+      ETag: etag,
     });
     response.end(feed);
   } catch (error) {
     console.error('Failed to serve External Published Calendar feed.', error);
-    response.writeHead(500, {
-      'Content-Type': 'text/plain; charset=utf-8',
-    });
-    response.end('Unable to build calendar feed');
+    if (!response.headersSent && !response.writableEnded) {
+      response.writeHead(500, {
+        'Content-Type': 'text/plain; charset=utf-8',
+      });
+      response.end('Unable to build calendar feed');
+    } else if (!response.writableEnded) {
+      response.end();
+    }
   }
 }
 
@@ -2965,8 +3193,12 @@ async function startExternalPublishedCalendarServer(settings) {
 
   await new Promise((resolve) => {
     const server = http.createServer((request, response) => {
-      handleExternalPublishedCalendarRequest(request, response);
+      handleExternalPublishedCalendarRequest(request, response).catch((error) => {
+        console.error('Unhandled error serving External Published Calendar feed.', error);
+      });
     });
+    server.keepAliveTimeout = 5000;
+    server.requestTimeout = 15000;
 
     server.on('error', (error) => {
       if (externalPublishedCalendarServer === server) {
@@ -3000,22 +3232,29 @@ async function startExternalPublishedCalendarServer(settings) {
 }
 
 async function applyExternalPublishedCalendarSettings(settings = {}) {
-  const normalizedSettings = appSettings.normalizeAppSettings(settings).externalPublishedCalendar;
-  externalPublishedCalendarSettings = normalizedSettings;
+  const run = async () => {
+    const normalizedSettings = appSettings.normalizeAppSettings(settings).externalPublishedCalendar;
+    externalPublishedCalendarSettings = normalizedSettings;
+    externalPublishedCalendarFeedCache.builtAt = 0;
 
-  if (!normalizedSettings.enabled) {
-    await stopExternalPublishedCalendarServer();
-    externalPublishedCalendarStatus = {
-      enabled: false,
-      running: false,
-      port: normalizedSettings.port,
-      url: '',
-      message: 'Disabled',
-    };
-    return;
-  }
+    if (!normalizedSettings.enabled) {
+      await stopExternalPublishedCalendarServer();
+      externalPublishedCalendarStatus = {
+        enabled: false,
+        running: false,
+        port: normalizedSettings.port,
+        url: '',
+        message: 'Disabled',
+      };
+      return;
+    }
 
-  await startExternalPublishedCalendarServer(normalizedSettings);
+    await startExternalPublishedCalendarServer(normalizedSettings);
+  };
+
+  const next = externalPublishedCalendarApplyQueue.then(run, run);
+  externalPublishedCalendarApplyQueue = next.catch(() => {});
+  return next;
 }
 
 async function ensureExternalPublishedCalendarToken(settings = {}) {
@@ -3448,7 +3687,7 @@ async function saveUpdatePreferences() {
   const payload = {
     reminderByVersion: updateState.reminderByVersion,
   };
-  await fsPromises.writeFile(prefsPath, JSON.stringify(payload, null, 2), 'utf8');
+  await atomicWriteFile(prefsPath, JSON.stringify(payload, null, 2), 'utf8');
 }
 
 function isReminderExpired(version) {
@@ -3639,7 +3878,7 @@ async function showUpdateReadyDialog(info) {
     await clearReminder(info?.version);
     if (process.platform === 'linux' && isPacmanPackagePath(info?.downloadedFile)) {
       try {
-        installPacmanPackage(info.downloadedFile);
+        await installPacmanPackageAsync(info.downloadedFile);
         app.relaunch();
         app.quit();
       } catch (error) {
@@ -3900,7 +4139,8 @@ function setupAutoUpdater() {
   });
 
   // Check shortly after launch and then periodically while running.
-  setTimeout(() => {
+  updateState.startupCheckTimeoutId = setTimeout(() => {
+    updateState.startupCheckTimeoutId = null;
     checkForUpdates({ manual: false });
   }, 10000);
   updateState.checkIntervalId = setInterval(() => {
@@ -3948,7 +4188,9 @@ function buildApplicationMenu() {
   });
   const createDocumentationMenuItem = () => ({
     label: 'Documentation',
-    click: () => shell.openExternal(`https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}#documentation`),
+    click: () => {
+      shell.openExternal(`https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}#documentation`).catch(() => {});
+    },
   });
   const createKeyboardShortcutsMenuItem = () => ({
     label: 'Keyboard Shortcuts',
@@ -4102,7 +4344,9 @@ function buildApplicationMenu() {
         : null,
       {
         label: 'Signboard Releases',
-        click: () => shell.openExternal(`https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`),
+        click: () => {
+          shell.openExternal(`https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`).catch(() => {});
+        },
       },
     ].filter(Boolean),
   });
@@ -4390,23 +4634,27 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         ...card,
         frontmatter: normalizeCardFrontmatterForBoardPath(event.sender, filePath, card.frontmatter),
       });
-      await autoSyncManagedObsidianBaseForCardPath(event.sender, filePath);
+      invalidateExternalPublishedCalendarCache();
       return { ok: true };
     }
 
     case 'updateFrontmatter': {
       const filePath = requireWritablePath(event.sender, args[0], { allowTrusted: true });
-      const currentCard = await cardFrontmatter.readCard(filePath);
-      const nextFrontmatter = normalizeCardFrontmatterForBoardPath(event.sender, filePath, {
-        ...currentCard.frontmatter,
-        ...(args[1] && typeof args[1] === 'object' && !Array.isArray(args[1]) ? args[1] : {}),
+      const partial = args[1] && typeof args[1] === 'object' && !Array.isArray(args[1]) ? args[1] : {};
+      const updated = await withFileTransaction(filePath, async () => {
+        const currentCard = await cardFrontmatter.readCard(filePath);
+        const nextFrontmatter = normalizeCardFrontmatterForBoardPath(event.sender, filePath, {
+          ...currentCard.frontmatter,
+          ...partial,
+        });
+        await cardFrontmatter.writeCard(filePath, {
+          frontmatter: nextFrontmatter,
+          body: currentCard.body,
+        });
+        return cardFrontmatter.normalizeFrontmatter(nextFrontmatter);
       });
-      await cardFrontmatter.writeCard(filePath, {
-        frontmatter: nextFrontmatter,
-        body: currentCard.body,
-      });
-      await autoSyncManagedObsidianBaseForCardPath(event.sender, filePath);
-      return cardFrontmatter.normalizeFrontmatter(nextFrontmatter);
+      invalidateExternalPublishedCalendarCache();
+      return updated;
     }
 
     case 'normalizeFrontmatter':
@@ -4419,7 +4667,9 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
 
     case 'updateBoardLabels': {
       const boardRoot = requireWritableBoardRoot(event.sender, args[0], { allowTrusted: true });
-      return boardLabels.updateBoardLabels(boardRoot, args[1]);
+      const updated = await boardLabels.updateBoardLabels(boardRoot, args[1]);
+      invalidateExternalPublishedCalendarCache();
+      return updated;
     }
 
     case 'updateBoardThemeOverrides': {
@@ -4429,7 +4679,9 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
 
     case 'updateBoardSettings': {
       const boardRoot = requireWritableBoardRoot(event.sender, args[0], { allowTrusted: true });
-      return boardLabels.updateBoardSettings(boardRoot, args[1]);
+      const updated = await boardLabels.updateBoardSettings(boardRoot, args[1]);
+      invalidateExternalPublishedCalendarCache();
+      return updated;
     }
 
     case 'duplicateBoard': {
@@ -4446,7 +4698,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         boardName: options.boardName,
       });
       addTrustedBoardRoot(result.boardRoot);
-      await autoSyncManagedObsidianBaseForBoard(result.boardRoot, { refreshMetadata: true });
+      await autoSyncManagedObsidianBaseForBoard(result.boardRoot);
       return result;
     }
 
@@ -4469,7 +4721,6 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         frontmatter,
         body,
       });
-      await autoSyncManagedObsidianBaseForCardPath(event.sender, filePath);
 
       return { ok: true };
     }
@@ -4594,18 +4845,12 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
       }
 
       const reorderedCards = await reorderCardFilesInList(targetListPath, orderedCardPaths);
-      let movedAcrossLists = false;
 
       for (const cardEntry of reorderedCards) {
         const sourceListPath = path.dirname(cardEntry.sourcePath);
         if (sourceListPath !== targetListPath) {
-          movedAcrossLists = true;
           await recordCardListMove(boardRoot, cardEntry.cardPath, sourceListPath, targetListPath);
         }
-      }
-
-      if (movedAcrossLists) {
-        await autoSyncManagedObsidianBaseForBoard(boardRoot);
       }
 
       return {
@@ -4687,11 +4932,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
 
       if (sourceListPath !== targetListPath) {
         await recordCardListMove(boardRoot, movedCardPath, sourceListPath, targetListPath);
-      } else {
-        await refreshCardSignboardMetadata(boardRoot, movedCardPath);
       }
-
-      await autoSyncManagedObsidianBaseForBoard(boardRoot);
 
       return {
         ok: true,
@@ -4716,17 +4957,28 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         throw new Error('UNAUTHORIZED_PATH');
       }
 
-      if (movingBoardRoot || operation === 'moveList') {
-        await renameManagedDirectory(activeBoardRoot, sourcePath, destinationPath);
-      } else {
-        await fsPromises.rename(sourcePath, destinationPath);
+      if (movingBoardRoot) {
+        // On Windows, an active recursive fs.watch handle on activeBoardRoot blocks fs.rename with EPERM/EBUSY.
+        await stopBoardWatchForSender(event.sender);
+      }
+
+      try {
+        if (movingBoardRoot || operation === 'moveList') {
+          await renameManagedDirectory(activeBoardRoot, sourcePath, destinationPath);
+        } else {
+          await fsPromises.rename(sourcePath, destinationPath);
+        }
+      } catch (error) {
+        if (movingBoardRoot) {
+          await startBoardWatchForSender(event.sender, activeBoardRoot).catch(() => {});
+        }
+        throw error;
       }
 
       if (movingBoardRoot) {
         replaceTrustedBoardRoot(sourcePath, destinationPath);
         senderState.activeBoardRoot = destinationPath;
-        await stopBoardWatchForSender(event.sender);
-        await autoSyncManagedObsidianBaseForBoard(destinationPath, { refreshMetadata: true });
+        await autoSyncManagedObsidianBaseForBoard(destinationPath);
       }
 
       return { ok: true };
@@ -5152,9 +5404,17 @@ app.on('browser-window-focus', () => {
   }
 
   ensureApplicationMenu();
-  refreshOmarchyThemeStatus({ notify: true, restartWatcher: !omarchyThemeWatcher }).catch((error) => {
-    console.error('Unable to refresh the Omarchy theme after focus.', error);
-  });
+  const now = Date.now();
+  const hasOmarchyEnv = Boolean(String(process.env.SIGNBOARD_OMARCHY_THEME_DIR || '').trim());
+  if (
+    (process.platform === 'linux' || hasOmarchyEnv) &&
+    (omarchyThemeStatus.detected || omarchyThemeWatcher || hasOmarchyEnv || now - lastOmarchyFocusCheckAt >= 15000)
+  ) {
+    lastOmarchyFocusCheckAt = now;
+    refreshOmarchyThemeStatus({ notify: true, restartWatcher: !omarchyThemeWatcher }).catch((error) => {
+      console.error('Unable to refresh the Omarchy theme after focus.', error);
+    });
+  }
 });
 
 app.on('before-quit', () => {
@@ -5165,14 +5425,26 @@ app.on('before-quit', () => {
   }
   mcpPowerSaveBlockerId = null;
 
+  if (updateState.startupCheckTimeoutId) {
+    clearTimeout(updateState.startupCheckTimeoutId);
+    updateState.startupCheckTimeoutId = null;
+  }
+
   if (updateState.checkIntervalId) {
     clearInterval(updateState.checkIntervalId);
     updateState.checkIntervalId = null;
   }
 
   if (externalPublishedCalendarServer) {
-    externalPublishedCalendarServer.close();
+    const server = externalPublishedCalendarServer;
     externalPublishedCalendarServer = null;
+    server.close();
+    if (typeof server.closeIdleConnections === 'function') {
+      server.closeIdleConnections();
+    }
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
   }
 
   closeOmarchyThemeWatcher();

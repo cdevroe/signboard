@@ -4300,7 +4300,7 @@ async function runBoardImport(importer) {
   }
 
   const boardInfo = getBoardRootInfo();
-  const defaultPath = boardInfo ? boardInfo.parentRoot.replace(/\/+$/, '') : undefined;
+  const defaultPath = boardInfo ? formatBoardPickerParentPath(boardInfo.parentRoot) : undefined;
 
   await flushBoardSettingsSave();
   state.importInProgress = importer;
@@ -4530,8 +4530,31 @@ function resetBoardLabelFilter() {
   state.activeDateFilter = BOARD_DATE_FILTER_NONE;
 }
 
-async function ensureBoardLabelsLoaded() {
-  if (!window.boardRoot) {
+function formatBoardPickerParentPath(parentRoot) {
+  const normalized = String(parentRoot || '').trim();
+  if (!normalized) {
+    return undefined;
+  }
+  if (/^[A-Za-z]:\/+$/.test(normalized)) {
+    return `${normalized.slice(0, 2)}/`;
+  }
+  if (/^\/+$/.test(normalized)) {
+    return '/';
+  }
+  return normalized.replace(/\/+$/, '');
+}
+
+let boardLabelsLoadRequestId = 0;
+
+async function ensureBoardLabelsLoaded(options = {}) {
+  boardLabelsLoadRequestId += 1;
+  const requestId = boardLabelsLoadRequestId;
+  const requestedBoardRoot = typeof normalizeBoardPath === 'function'
+    ? normalizeBoardPath(options && options.boardRoot ? options.boardRoot : window.boardRoot)
+    : String((options && options.boardRoot) || window.boardRoot || '');
+  const settingsModalOpen = typeof isBoardSettingsModalOpen === 'function' && isBoardSettingsModalOpen();
+
+  if (!requestedBoardRoot) {
     const state = getBoardLabelState();
     state.importSummaryBoardRoot = '';
     resetBoardLabelFilter();
@@ -4541,16 +4564,28 @@ async function ensureBoardLabelsLoaded() {
     applyColorSchemeById('light', { renderControls: false });
     renderBoardLabelFilterButton();
     renderBoardLabelFilterPopover();
-    renderBoardThemeSettingsControls();
-    renderBoardGeneralSettingsControls();
-    renderBoardWorkflowSettingsControls();
-    renderBoardExternalPublishedCalendarSettingsControls();
-    renderAppSettingsControls();
-    renderBoardImportControls();
+    if (settingsModalOpen) {
+      renderBoardThemeSettingsControls();
+      renderBoardGeneralSettingsControls();
+      renderBoardWorkflowSettingsControls();
+      renderBoardExternalPublishedCalendarSettingsControls();
+      renderAppSettingsControls();
+      renderBoardImportControls();
+    }
     return;
   }
 
-  const settings = await window.board.readBoardSettings(window.boardRoot);
+  const settings = options && options.preloadedSettings && typeof options.preloadedSettings === 'object'
+    ? options.preloadedSettings
+    : await window.board.readBoardSettings(requestedBoardRoot);
+
+  const currentBoardRoot = typeof normalizeBoardPath === 'function'
+    ? normalizeBoardPath(window.boardRoot)
+    : String(window.boardRoot || '');
+  if (requestId !== boardLabelsLoadRequestId || currentBoardRoot !== requestedBoardRoot) {
+    return;
+  }
+
   setBoardLabels(settings.labels || []);
   setBoardWorkflowSettings(settings.workflow || {});
   setBoardExternalPublishedCalendarSettings(settings.externalPublishedCalendar || {});
@@ -4562,12 +4597,14 @@ async function ensureBoardLabelsLoaded() {
   }
   renderBoardLabelFilterButton();
   renderBoardLabelFilterPopover();
-  renderBoardThemeSettingsControls();
-  renderBoardGeneralSettingsControls();
-  renderBoardWorkflowSettingsControls();
-  renderBoardExternalPublishedCalendarSettingsControls();
-  renderAppSettingsControls();
-  renderBoardImportControls();
+  if (settingsModalOpen) {
+    renderBoardThemeSettingsControls();
+    renderBoardGeneralSettingsControls();
+    renderBoardWorkflowSettingsControls();
+    renderBoardExternalPublishedCalendarSettingsControls();
+    renderAppSettingsControls();
+    renderBoardImportControls();
+  }
 }
 
 function closeAllLabelPopovers() {

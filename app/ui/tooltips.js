@@ -173,6 +173,7 @@ function findTooltipTarget(startNode) {
     return null;
   }
 
+  syncTooltipTarget(candidate);
   const tooltipText = collapseTooltipText(candidate.getAttribute(TOOLTIP_TEXT_ATTR));
   return tooltipText ? candidate : null;
 }
@@ -294,51 +295,39 @@ function handleTooltipFocusOut(event) {
   hideTooltip();
 }
 
+let tooltipViewportRafId = 0;
+
 function handleTooltipViewportChange() {
-  if (!areTooltipsEnabled()) {
-    hideTooltip();
-    return;
-  }
-
   const state = getTooltipState();
-  if (!state.activeTarget || !state.activeTarget.isConnected) {
-    hideTooltip();
+  if (!state.activeTarget) {
     return;
   }
 
-  updateTooltipPosition(state.activeTarget);
-}
-
-function observeTooltipTargets() {
-  const state = getTooltipState();
-  if (state.observer || !document.body) {
+  if (tooltipViewportRafId) {
     return;
   }
 
-  const observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      if (mutation.type === 'attributes') {
-        syncTooltipTarget(mutation.target);
-        continue;
-      }
-
-      for (const node of mutation.addedNodes) {
-        if (!(node instanceof Element)) {
-          continue;
-        }
-        syncTooltipTargets(node);
-      }
+  const update = () => {
+    tooltipViewportRafId = 0;
+    if (!areTooltipsEnabled()) {
+      hideTooltip();
+      return;
     }
-  });
 
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['title', 'aria-label', 'alt', 'data-tooltip', 'data-sb-tooltip', 'data-sb-tooltip-disabled'],
-  });
+    const latestState = getTooltipState();
+    if (!latestState.activeTarget || !latestState.activeTarget.isConnected) {
+      hideTooltip();
+      return;
+    }
 
-  state.observer = observer;
+    updateTooltipPosition(latestState.activeTarget);
+  };
+
+  if (typeof window.requestAnimationFrame === 'function') {
+    tooltipViewportRafId = window.requestAnimationFrame(update);
+  } else {
+    update();
+  }
 }
 
 function initializeTooltips() {
@@ -364,7 +353,6 @@ function initializeTooltips() {
   window.addEventListener('resize', handleTooltipViewportChange);
   window.addEventListener('scroll', handleTooltipViewportChange, true);
 
-  observeTooltipTargets();
   state.initialized = true;
 }
 

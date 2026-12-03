@@ -79,7 +79,13 @@ async function collectDueTodayCards(boardRoot, todayIsoDate) {
     return collectDueTodayItemsForBoard(window.board, boardRoot, todayIsoDate);
 }
 
+let dueCardNotificationCheckInFlight = false;
+
 async function runDueCardNotificationCheck() {
+    if (dueCardNotificationCheckInFlight) {
+        return;
+    }
+
     if (
         !window.electronAPI ||
         typeof window.electronAPI.notifyDueCards !== 'function' ||
@@ -115,40 +121,47 @@ async function runDueCardNotificationCheck() {
         return;
     }
 
-    let allDueItems = [];
+    dueCardNotificationCheckInFlight = true;
+    try {
+        let allDueItems = [];
 
-    for (const boardRoot of boardRoots) {
-        let boardName = '';
-        try {
-            boardName = typeof getBoardLabelFromPath === 'function'
-                ? getBoardLabelFromPath(boardRoot)
-                : String(boardRoot || '').replace(/\/+$/, '').split('/').pop();
-        } catch {
-            boardName = '';
+        for (const boardRoot of boardRoots) {
+            let boardName = '';
+            try {
+                boardName = typeof getBoardLabelFromPath === 'function'
+                    ? getBoardLabelFromPath(boardRoot)
+                    : String(boardRoot || '').replace(/\/+$/, '').split('/').pop();
+            } catch {
+                boardName = '';
+            }
+
+            const dueItems = await collectDueTodayCards(boardRoot, todayIsoDate);
+            allDueItems = allDueItems.concat(dueItems.map((item) => ({
+                ...item,
+                boardName,
+            })));
         }
 
-        const dueItems = await collectDueTodayCards(boardRoot, todayIsoDate);
-        allDueItems = allDueItems.concat(dueItems.map((item) => ({
-            ...item,
-            boardName,
-        })));
-    }
+        const notificationBody = buildDueNotificationBody(allDueItems);
+        if (notificationBody) {
+            await window.electronAPI.notifyDueCards({
+                title: 'Signboard',
+                body: notificationBody,
+            });
+        }
 
-    const notificationBody = buildDueNotificationBody(allDueItems);
-    if (notificationBody) {
-        await window.electronAPI.notifyDueCards({
-            title: 'Signboard',
-            body: notificationBody,
-        });
+        writeDueNotificationLastRunDate(todayIsoDate);
+    } finally {
+        dueCardNotificationCheckInFlight = false;
     }
-
-    writeDueNotificationLastRunDate(todayIsoDate);
 }
 
 function startDueCardNotificationSchedule() {
-    runDueCardNotificationCheck().catch((error) => {
-        console.error('Initial due-card notification check failed.', error);
-    });
+    window.setTimeout(() => {
+        runDueCardNotificationCheck().catch((error) => {
+            console.error('Initial due-card notification check failed.', error);
+        });
+    }, 1000);
 
     if (dueCardNotificationIntervalId) {
         clearInterval(dueCardNotificationIntervalId);
@@ -285,10 +298,21 @@ function isBoardDragInProgress() {
     return typeof Sortable !== 'undefined' && Sortable && Sortable.active != null;
 }
 
+function isInlineListTitleEditing() {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    return Boolean(
+        active &&
+        active.isContentEditable &&
+        typeof active.closest === 'function' &&
+        active.closest('#board .list')
+    );
+}
+
 function isExternalBoardRefreshBlocked() {
     return isBoardDragInProgress()
         || Boolean(window.listOrderInProgress)
         || Boolean(window.cardOrderInProgress)
+        || isInlineListTitleEditing()
         || (typeof isCardDatePopoverOpen === 'function' && isCardDatePopoverOpen())
         || (typeof isCardLabelPopoverOpen === 'function' && isCardLabelPopoverOpen())
         || (typeof isListActionsPopoverOpen === 'function' && isListActionsPopoverOpen())
@@ -988,7 +1012,7 @@ async function externalBoardSyncTick() {
         // The drop handler updates paths in place and acknowledges its own
         // watch events after the transaction. Do not queue a redundant refresh
         // from those events while the asynchronous drop is still finishing.
-        if (window.cardOrderInProgress) {
+        if (window.cardOrderInProgress || window.listOrderInProgress) {
             return;
         }
 
@@ -997,7 +1021,7 @@ async function externalBoardSyncTick() {
         }
 
         const latestToken = Number(await window.board.getBoardWatchToken());
-        if (window.cardOrderInProgress) {
+        if (window.cardOrderInProgress || window.listOrderInProgress) {
             return;
         }
         if (!Number.isFinite(latestToken) || latestToken <= externalBoardWatchToken) {
@@ -1017,10 +1041,23 @@ function startExternalBoardSync() {
     }
 
     externalBoardSyncIntervalId = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            return;
+        }
         externalBoardSyncTick().catch((error) => {
             console.error('External board sync tick failed.', error);
         });
     }, EXTERNAL_BOARD_SYNC_INTERVAL_MS);
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                externalBoardSyncTick().catch((error) => {
+                    console.error('External board sync tick on visibility restore failed.', error);
+                });
+            }
+        });
+    }
 
     externalBoardSyncTick().catch((error) => {
         console.error('Initial external board sync failed.', error);
