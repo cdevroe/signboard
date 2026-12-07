@@ -307,7 +307,17 @@ async function closeAllModals(e, options = {}){
             destroyTaskLineDueDateControls();
         }
         FDatepicker.destroyAll();
+        const cardEditorOverType = document.getElementById('cardEditorOverType');
+        if (cardEditorOverType && typeof OverType !== 'undefined' && OverType && typeof OverType.getInstance === 'function') {
+            const existingOverType = OverType.getInstance(cardEditorOverType);
+            if (existingOverType && typeof existingOverType.destroy === 'function') {
+                existingOverType.destroy();
+            }
+        }
         OverType.destroyAll();
+        if (cardEditorOverType) {
+            cardEditorOverType.textContent = '';
+        }
         if (typeof clearQueuedEditorSave === 'function') {
             clearQueuedEditorSave();
         }

@@ -2554,24 +2554,48 @@ async function toggleEditCardModal(cardPath, options = {}) {
         return;
     }
 
-    const [editor] = new OverType('#cardEditorOverType', {
-        value: card.body,
-        fontSize: '16px',
-        lineHeight: 1.6,
-        fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif',
-        padding: '16px',
-        toolbar: true,
-        placeholder: 'Notes...',
-        onChange: handleNotesSave
-    });
-    activeCardEditorInstance = editor;
+    const cardEditorOverType = document.getElementById('cardEditorOverType');
+    if (cardEditorOverType && typeof OverType !== 'undefined' && OverType && typeof OverType.getInstance === 'function') {
+        const existingOverType = OverType.getInstance(cardEditorOverType);
+        if (existingOverType && typeof existingOverType.destroy === 'function') {
+            existingOverType.destroy();
+        }
+    }
+    if (typeof OverType !== 'undefined' && OverType && typeof OverType.destroyAll === 'function') {
+        OverType.destroyAll();
+    }
+    if (cardEditorOverType) {
+        cardEditorOverType.textContent = '';
+    }
 
-    if (typeof applyEditorThemeFromActiveMode === 'function') {
-        applyEditorThemeFromActiveMode();
-    } else if (getBoardThemeMode() === 'dark') {
-        OverType.setTheme(customOverTypeThemes.dark);
-    } else {
-        OverType.setTheme(customOverTypeThemes.light);
+    let editor;
+    isApplyingExternalEditorRefresh = true;
+    try {
+        [editor] = new OverType('#cardEditorOverType', {
+            value: card.body,
+            fontSize: '16px',
+            lineHeight: 1.6,
+            fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif',
+            padding: '16px',
+            toolbar: true,
+            placeholder: 'Notes...',
+            onChange: handleNotesSave
+        });
+        activeCardEditorInstance = editor;
+
+        if (typeof applyEditorThemeFromActiveMode === 'function') {
+            applyEditorThemeFromActiveMode();
+        } else if (getBoardThemeMode() === 'dark') {
+            OverType.setTheme(customOverTypeThemes.dark);
+        } else {
+            OverType.setTheme(customOverTypeThemes.light);
+        }
+
+        if (typeof editor.setValue === 'function') {
+            editor.setValue(card.body);
+        }
+    } finally {
+        isApplyingExternalEditorRefresh = false;
     }
 
     removeViewModeToolbarButton(editor);
