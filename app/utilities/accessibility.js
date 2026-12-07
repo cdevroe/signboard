@@ -267,7 +267,22 @@ function prefersReducedMotion() {
   return Boolean(state.reducedMotionQuery && state.reducedMotionQuery.matches);
 }
 
+function isMacOsPlatformForMenuSettle() {
+  if (typeof isPrimaryShortcutMacPlatform === 'function') {
+    return isPrimaryShortcutMacPlatform();
+  }
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const platform = String(navigator.platform || navigator.userAgent || '');
+  return /Mac|iPhone|iPad|iPod/i.test(platform);
+}
+
 function waitForNativeMenuTrackingToSettle() {
+  if (!isMacOsPlatformForMenuSettle()) {
+    return Promise.resolve();
+  }
+
   return new Promise((resolve) => {
     window.setTimeout(() => {
       if (typeof window.requestAnimationFrame === 'function') {

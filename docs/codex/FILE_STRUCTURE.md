@@ -244,3 +244,7 @@ Linux CI installs only the required Xvfb/Openbox dependencies, with bounded netw
 Editor archive actions share one pending promise through final modal cleanup. Other modal transitions wait for it; archive cleanup bypasses its own wait. Preserve failure cleanup, duplicate-request handling, and the delayed-archive Electron regression.
 
 App settings save responses reconcile against the submitted snapshot: preserve newer renderer edits while accepting server-generated values for unchanged fields. Keep the deferred-save regression in `test:app-settings` and Smart Actions Electron coverage aligned.
+
+## 1.7.9 speed and reliability coverage
+
+- `scripts/test-speed-reliability.js` (`npm run test:speed-reliability`) — focused regressions for dot-entry exclusion, BOM/parse-error protection, `fileTransaction` stale `.reap` recovery, Linux zero-birthtime fallback, `insertCardFileAtTop` unchanged-entry skipping, `.DS_Store` archive cleanup & `--as` validation, duplication whitespace/lock filtering, CLI card-ID fast lookup & boolean flags, MCP split-chunk framing/EOF drain/Windows path body preservation, Obsidian Kanban settings stripping, UTF-8 ICS line folding, async Arch Pacman installation, and Linux direct-`exec` CLI shims.

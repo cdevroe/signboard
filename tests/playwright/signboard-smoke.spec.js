@@ -4833,3 +4833,72 @@ test('Planner label settings update the card board and restore the selected boar
     expect(await page.evaluate(() => getPlannerState().cardContext)).toBeNull();
   }
 });
+
+test('opening another card and setting a start date never carries over the previous card body', async ({ page, boardRoot }) => {
+  const listPath = path.join(boardRoot, '000-To-do-stock');
+  const firstCardPath = path.join(listPath, '000-plan-release-stock.md');
+  const secondCardPath = path.join(listPath, '001-second-card-ab123.md');
+  const emptyCardPath = path.join(listPath, '002-empty-card-cd456.md');
+
+  const firstBody = 'First card unique body content.\n- [ ] First task';
+  const secondBody = 'Second card completely separate notes.\n- [ ] Second task';
+
+  await cardFrontmatter.writeCard(firstCardPath, {
+    frontmatter: { title: 'First card', due: '2026-04-05' },
+    body: firstBody,
+  });
+  await cardFrontmatter.writeCard(secondCardPath, {
+    frontmatter: { title: 'Second card' },
+    body: secondBody,
+  });
+  await cardFrontmatter.writeCard(emptyCardPath, {
+    frontmatter: { title: 'Empty body card' },
+    body: '',
+  });
+
+  await page.evaluate(async () => {
+    await renderBoard();
+  });
+
+  // 1) Open the first card and close it so OverType.destroyAll() runs.
+  await page.locator('.card').filter({ hasText: 'First card' }).click();
+  await expect(page.locator('#modalEditCard')).toBeVisible();
+  await expect(page.locator('#cardEditorOverType .overtype-input')).toHaveValue(firstBody);
+  await page.locator('#cardEditorClose').click();
+  await expect(page.locator('#modalEditCard')).toBeHidden();
+
+  // 2) Open the second card, verify its own body loaded (not the first card's),
+  //    wait past the autosave debounce, and set a start date in the editor.
+  await page.locator('.card').filter({ hasText: 'Second card' }).click();
+  await expect(page.locator('#modalEditCard')).toBeVisible();
+  await expect(page.locator('#cardEditorOverType .overtype-input')).toHaveValue(secondBody);
+  await page.waitForTimeout(450);
+
+  await page.locator('#cardEditorSetDatesLink').click();
+  await expect(page.locator('.card-date-popover')).toBeVisible();
+  await page.locator('.card-date-popover-row[data-field="start"] .card-date-popover-field').click();
+  const datepickerPopup = page.locator('.sb-themed-fdatepicker');
+  await expect(datepickerPopup).toBeVisible();
+  await datepickerPopup.getByRole('button', { name: 'Today' }).click();
+  await expect(datepickerPopup).toBeHidden();
+  await page.locator('#cardEditorClose').click();
+  await expect(page.locator('#modalEditCard')).toBeHidden();
+
+  // 3) Open the empty-body card, wait past debounce, and close it.
+  await page.locator('.card').filter({ hasText: 'Empty body card' }).click();
+  await expect(page.locator('#modalEditCard')).toBeVisible();
+  await expect(page.locator('#cardEditorOverType .overtype-input')).toHaveValue('');
+  await page.waitForTimeout(450);
+  await page.locator('#cardEditorClose').click();
+  await expect(page.locator('#modalEditCard')).toBeHidden();
+
+  const [firstAfter, secondAfter, emptyAfter] = await Promise.all([
+    cardFrontmatter.readCard(firstCardPath),
+    cardFrontmatter.readCard(secondCardPath),
+    cardFrontmatter.readCard(emptyCardPath),
+  ]);
+  expect(firstAfter.body).toBe(firstBody);
+  expect(secondAfter.body).toBe(secondBody);
+  expect(secondAfter.frontmatter.start).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(emptyAfter.body).toBe('');
+});
