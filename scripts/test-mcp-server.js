@@ -1093,6 +1093,10 @@ async function runForTransport(transportMode, fixture) {
     throw new Error(`read_card taskDueDates mismatch (${transportMode}): ${JSON.stringify(readCardOutput)}`);
   }
 
+  // A real update must take the same lock as CLI edits. A stale lock
+  // remains untouched if MCP bypasses the transaction.
+  const updateLock = path.join(fixture.boardRoot, fixture.leadsList, fixture.templateCardFile + '.sb-lock');
+  await fs.writeFile(updateLock, '99999999', { flag: 'wx' });
   send({
     jsonrpc: '2.0',
     id: 13,
@@ -1114,6 +1118,12 @@ async function runForTransport(transportMode, fixture) {
     throw new Error(`update_card failed (${transportMode}): ${JSON.stringify(updateCardResponse.error)}`);
   }
 
+  if (await fs.stat(updateLock).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  })) {
+    throw new Error('MCP card update bypassed the card transaction.');
+  }
   const updateCardOutput = updateCardResponse.result?.structuredContent || {};
   assertCardTimestamps(updateCardOutput.card, `update_card (${transportMode})`);
   if (updateCardOutput.card?.frontmatter?.start !== '2026-03-17') {

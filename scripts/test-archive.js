@@ -83,6 +83,16 @@ async function testArchiveCardCreatesMetadataAndRestore(root) {
   assert.strictEqual(archiveEntries.cards[0].insideArchivedList, false);
   assert.strictEqual(archiveEntries.cards[0].originalListDisplayName, 'To-do');
 
+  const originalWrite = cardFrontmatter.writeCard;
+  try {
+    cardFrontmatter.writeCard = async () => { throw new Error('Restore write failed'); };
+    await assert.rejects(restoreArchivedCard(boardRoot, archived.archivedCardPath, doingList), /Restore write failed/);
+  } finally {
+    cardFrontmatter.writeCard = originalWrite;
+  }
+  assert.deepStrictEqual(await cardFrontmatter.readCard(archived.archivedCardPath), archivedCard);
+  assert.deepStrictEqual(await fs.readdir(doingList), [path.basename(existingDoingCardPath)]);
+
   const restored = await restoreArchivedCard(boardRoot, archived.archivedCardPath, doingList);
   assert.strictEqual(restored.targetListDirectoryName, '001-Doing-stock');
   assert.strictEqual(await pathExists(restored.restoredCardPath), true);

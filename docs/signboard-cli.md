@@ -208,6 +208,8 @@ signboard cards create \
 
 #### Edit a card
 
+You can combine edits with `--move-to`. Signboard checks the edits before moving the card, so an invalid date or a missing section leaves both lists unchanged. If another process has moved the card, refresh the card list before retrying.
+
 ```bash
 signboard cards edit --card ab123 --title "Ship v1.2.0"
 signboard cards edit --card ab123 --start 2026-04-10

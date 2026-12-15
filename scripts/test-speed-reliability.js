@@ -129,6 +129,8 @@ async function testInsertCardAtTopSkipsUnchangedExistingCards(tempRoot) {
   await cardFrontmatter.writeCard(path.join(listB, '001-stay-one-bb222.md'), { frontmatter: { title: 'Stay 1' }, body: '' });
   await cardFrontmatter.writeCard(path.join(listB, '002-stay-two-cc333.md'), { frontmatter: { title: 'Stay 2' }, body: '' });
 
+  // Cross-list insertion takes the source lock before renaming it.
+  await fs.writeFile(moving + '.sb-lock', '99999999');
   const originalRename = fs.rename;
   let renameCount = 0;
   fs.rename = async (...args) => {
@@ -138,11 +140,50 @@ async function testInsertCardAtTopSkipsUnchangedExistingCards(tempRoot) {
   try {
     const movedFile = await insertCardFileAtTop(listB, moving, '000-move-me-aa111.md');
     assert.equal(movedFile, '000-move-me-aa111.md');
+    assert.deepEqual(await fs.readdir(listA), []);
     // Only the moved card itself needs a rename; 001 and 002 already match their final names.
     assert.equal(renameCount, 1, `expected 1 rename, got ${renameCount}`);
   } finally {
     fs.rename = originalRename;
   }
+}
+
+async function testFailedMovesPreserveBothLists(tempRoot) {
+  const board = path.join(tempRoot, 'failed-moves');
+  const source = path.join(board, '000-Source-stock');
+  const target = path.join(board, '001-Target-stock');
+  await fs.mkdir(source, { recursive: true });
+  await fs.mkdir(target, { recursive: true });
+  const moving = path.join(source, '003-moving-aa111.md');
+  const existing = path.join(target, '000-existing-bb222.md');
+  await fs.writeFile(moving, 'Original notes');
+  await fs.writeFile(existing, 'Unrelated notes');
+
+  async function verifyUnchanged() {
+    assert.deepEqual(await fs.readdir(source), [path.basename(moving)]);
+    assert.deepEqual(await fs.readdir(target), [path.basename(existing)]);
+    assert.equal(await fs.readFile(moving, 'utf8'), 'Original notes');
+    assert.equal(await fs.readFile(existing, 'utf8'), 'Unrelated notes');
+  }
+
+  const missingName = '005-missing-cc333.md';
+  await assert.rejects(insertCardFileAtTop(target, path.join(source, missingName), missingName), /missing|ENOENT/i);
+  await verifyUnchanged();
+
+  const edit = (changes) => cliBoard.editCard(board, { cardRef: 'aa111', moveToListRef: 'Target', ...changes });
+  await assert.rejects(edit({ due: '2026-02-30' }), /Due dates/);
+  await verifyUnchanged();
+  await assert.rejects(edit({ replaceSection: { heading: 'Missing', body: 'New' } }), /Could not find heading/);
+  await verifyUnchanged();
+
+  const writeCard = cardFrontmatter.writeCard;
+  try {
+    cardFrontmatter.writeCard = async () => { throw new Error('Injected save failure'); };
+    await assert.rejects(edit({ title: 'Edited' }), /Injected save failure/);
+  } finally {
+    cardFrontmatter.writeCard = writeCard;
+  }
+  await verifyUnchanged();
 }
 
 async function testArchiveRestoreWithDsStoreAndSafeAsValidation(tempRoot) {
@@ -400,6 +441,7 @@ async function main() {
     await testFileTransactionStaleReapRecovery(tempRoot);
     await testLinuxZeroBirthtimeFallback();
     await testInsertCardAtTopSkipsUnchangedExistingCards(tempRoot);
+    await testFailedMovesPreserveBothLists(tempRoot);
     await testArchiveRestoreWithDsStoreAndSafeAsValidation(tempRoot);
     await testDuplicationPreservesWhitespaceAndSkipsLocks(tempRoot);
     await testCliFastIdLookupBooleanFlagsAndTemplatePrefix(tempRoot);

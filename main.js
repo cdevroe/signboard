@@ -4927,12 +4927,13 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         throw new Error('INVALID_TARGET_LIST');
       }
 
-      const movedCardFile = await insertCardFileAtTop(targetListPath, sourcePath, path.basename(sourcePath));
+      const movedCardFile = await insertCardFileAtTop(
+        targetListPath, sourcePath, path.basename(sourcePath),
+        sourceListPath === targetListPath
+          ? null
+          : (cardPath) => recordCardListMove(boardRoot, cardPath, sourceListPath, targetListPath),
+      );
       const movedCardPath = path.join(targetListPath, movedCardFile);
-
-      if (sourceListPath !== targetListPath) {
-        await recordCardListMove(boardRoot, movedCardPath, sourceListPath, targetListPath);
-      }
 
       return {
         ok: true,

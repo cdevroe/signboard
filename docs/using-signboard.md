@@ -124,7 +124,7 @@ Click a card to open it. In the card editor you can:
 - Use Smart Card Actions when AI assistance is enabled
 - Archive it
 
-The card body is Markdown, so plain text notes, headings, lists, and checklists all work naturally.
+The card body is Markdown, so plain text notes, headings, lists, and checklists all work naturally. If you edit the file outside Signboard, a line containing `---` after the closing frontmatter fence stays in your notes, even when the frontmatter is empty.
 
 Raw `http://`, `https://`, and `www.` URLs in the body stay as plain Markdown text. When the cursor is in one, Signboard shows a small open-link control; Cmd/Ctrl-clicking the URL also opens it in your default browser.
 
