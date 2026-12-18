@@ -72,16 +72,16 @@ Use this skill when the user asks to read or modify Signboard data through MCP.
 ## Tool Reference
 
 - `signboard_get_config`: inspect MCP mode and path constraints.
-- `signboard_list_boards`: list known usable board roots with desktop-open, active, trusted, current, and allowed-root metadata.
+- `signboard_list_boards`: list known usable board roots with desktop-open, active, trusted, current, and allowed-root metadata (`onlyExisting: true` omits stale missing paths).
 - `signboard_list_board_views`: list available board views (`kanban`, `table`).
 - `signboard_resolve_board_by_name`: map a board directory name to absolute board paths under allowed roots, including allowed roots that are themselves board folders.
 - `signboard_create_board`: scaffold the default lists and optional starter card under an allowed parent root.
-- `signboard_list_lists`: get list directory names in a board.
+- `signboard_list_lists`: get list directory names (`listNames`) plus display name, card count, and completed-list metadata (`lists`).
 - `signboard_list_cards`: get card markdown files in a list.
-- `signboard_read_card`: return normalized frontmatter and body.
-- `signboard_create_card`: create a card from title/body/optional start/due/labels, with dry-run preview support.
-- `signboard_update_card`: patch title/body/start/due/labels of a card, including section edits, note insertion, label add/remove/clear, and dry-run previews.
-- `signboard_duplicate_card`: duplicate an existing card with optional title/body/start/due override, label add/remove/clear, and dry-run preview.
+- `signboard_read_card`: return normalized frontmatter, body, timestamps, and task metadata (`taskStartDates`/`taskDueDates` and `openTaskStartDates`/`openTaskDueDates`).
+- `signboard_create_card`: create a card from title/body/optional start/due/labels (label IDs or unambiguous names), with dry-run preview support.
+- `signboard_update_card`: patch title/body/start/due/labels of a card, including section edits, note insertion, validated label add/remove/clear, and dry-run previews.
+- `signboard_duplicate_card`: duplicate an existing card with optional title/body/start/due override, validated label add/remove/clear, and dry-run preview.
 - `signboard_archive_card`: move a card to `XXX-Archive`.
 - `signboard_archive_list`: archive a list and its cards with restore metadata.
 - `signboard_list_archive_entries`: list archived cards or lists.

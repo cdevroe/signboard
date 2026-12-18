@@ -106,7 +106,7 @@ Signboard includes a menu helper at `Help` -> `Copy MCP Config`.
 - It copies a complete JSON config snippet to your clipboard.
 - It sets `command` to Signboard's current executable path and `args` to the bundled headless MCP entrypoint.
 - It includes `ELECTRON_RUN_AS_NODE=1`, so Electron starts as a Node process without initializing the desktop GUI lifecycle.
-- It includes `SIGNBOARD_MCP_READ_ONLY=false` and uses existing trusted board roots for `SIGNBOARD_MCP_ALLOWED_ROOTS` when available; otherwise it falls back to a starter `Documents/Boards` value.
+- It includes `SIGNBOARD_MCP_READ_ONLY=false` and `SIGNBOARD_DESKTOP_USER_DATA_DIR`, so MCP automatically reads and refreshes desktop trusted board roots from `trusted-board-roots.json`. When no desktop trusted roots exist yet, it includes a starter `SIGNBOARD_MCP_ALLOWED_ROOTS` `Documents/Boards` value.
 
 ## Optional agent skill file
 
@@ -170,6 +170,8 @@ Import tools also take absolute external source paths, and those paths must reso
 - `card.frontmatter.due`: optional card due date (`YYYY-MM-DD`) when present
 - `taskStartDates`: sorted unique ISO start/scheduled dates found in task lines (`YYYY-MM-DD`)
 - `taskDueDates`: sorted unique ISO due dates found in task lines (`YYYY-MM-DD`)
+- `openTaskStartDates`: sorted unique ISO start/scheduled dates from incomplete (`- [ ]`) task lines only
+- `openTaskDueDates`: sorted unique ISO due dates from incomplete (`- [ ]`) task lines only
 
 Task parsing rules:
 
@@ -218,7 +220,7 @@ If neither `SIGNBOARD_MCP_ALLOWED_ROOTS` nor desktop trusted board roots are ava
 
 ## Example client configuration
 
-The generated JSON uses this structure. This macOS example is illustrative; copy fresh values from your own installation and adapt the outer format to your MCP client.
+The generated JSON uses the standard `mcpServers` structure (used by Claude Desktop and similar clients). This macOS example is illustrative; copy fresh values from your own installation and adapt the outer format to your MCP client.
 
 ```json
 {
@@ -229,12 +231,50 @@ The generated JSON uses this structure. This macOS example is illustrative; copy
       "env": {
         "ELECTRON_RUN_AS_NODE": "1",
         "SIGNBOARD_MCP_READ_ONLY": "false",
-        "SIGNBOARD_MCP_ALLOWED_ROOTS": "/Users/you/Documents/Boards",
         "SIGNBOARD_DESKTOP_USER_DATA_DIR": "/Users/you/Library/Application Support/Signboard"
       }
     }
   }
 }
+```
+
+### OpenCode (`~/.config/opencode/opencode.json`)
+
+OpenCode V2 nests servers under `mcp.servers`, combines `command` and `args` into one array, and uses `environment` instead of `env`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "signboard": {
+        "type": "local",
+        "command": [
+          "/Applications/Signboard.app/Contents/MacOS/Signboard",
+          "/Applications/Signboard.app/Contents/Resources/app.asar/bin/signboard-mcp.js"
+        ],
+        "environment": {
+          "ELECTRON_RUN_AS_NODE": "1",
+          "SIGNBOARD_MCP_READ_ONLY": "false",
+          "SIGNBOARD_DESKTOP_USER_DATA_DIR": "/Users/you/Library/Application Support/Signboard"
+        },
+        "protocol": "legacy"
+      }
+    }
+  }
+}
+```
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.signboard]
+command = "/Applications/Signboard.app/Contents/MacOS/Signboard"
+args = ["/Applications/Signboard.app/Contents/Resources/app.asar/bin/signboard-mcp.js"]
+
+[mcp_servers.signboard.env]
+ELECTRON_RUN_AS_NODE = "1"
+SIGNBOARD_MCP_READ_ONLY = "false"
+SIGNBOARD_DESKTOP_USER_DATA_DIR = "/Users/you/Library/Application Support/Signboard"
 ```
 
 ## Paths and writes

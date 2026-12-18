@@ -3524,9 +3524,7 @@ function buildMcpConfigTemplate() {
   let defaultAllowedRoot = '';
   const trustedRoots = Array.from(readTrustedBoardRoots());
 
-  if (trustedRoots.length > 0) {
-    defaultAllowedRoot = trustedRoots.join(path.delimiter);
-  } else {
+  if (trustedRoots.length === 0) {
     try {
       defaultAllowedRoot = path.join(app.getPath('documents'), 'Boards');
     } catch {
