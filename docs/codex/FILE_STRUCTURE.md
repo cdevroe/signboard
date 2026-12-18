@@ -222,7 +222,7 @@ This map focuses on source and operational files. Large generated/vendor folders
 
 ## List ordering recovery
 
-- `lib/listOrderRecovery.js` — bounded list-rename retries and an exclusive recovery record preserving original, temporary, and final folder names.
+- `lib/listOrderRecovery.js` — list-order locking, bounded rename retries, and validation and archival of settled recovery records. The list action tests cover failed cleanup and conflicts. The Electron suite checks inserting and moving a list on an affected board.
 - `scripts/test-list-actions.js` — real-filesystem renderer action regressions for insertion and left/right moves, staging/final failures, retries, card/settings preservation, and incomplete recovery. Run with `npm run test:list-actions`.
 
 ## Windows editor path coverage

@@ -316,4 +316,4 @@ SIGNBOARD_DESKTOP_USER_DATA_DIR = "/Users/you/Library/Application Support/Signbo
 
 See [CLI/MCP board operations](./docs/automation.md) for the capability matrix, examples, pagination, complete-order requirements, and settings replacement semantics. New mutations require write mode. Reordering returns new paths; refresh references before subsequent operations.
 
-List reordering uses bounded retries and rollback. If `.signboard-list-order.json` remains after incomplete recovery, preserve that record and the board folders before repairs. Further list reorders are rejected until recovery is resolved.
+When a list move leaves `.signboard-list-order.json` behind, wait 30 seconds and retry. If all folders match the completed move or the original order and workflow settings agree, Signboard saves the record as `.signboard-list-order.recovered-<id>.json` and continues. If recovery remains blocked, back up the entire board including hidden files and contact support. Keep the original folder names and recovery file intact.

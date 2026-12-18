@@ -24,6 +24,7 @@ const {
   reorderCardFilesInList,
   reorderCardFilesInListByDueDate,
   reorderListDirectories,
+  createListDirectory,
 } = require('./lib/cardOrdering');
 const { readBoardSnapshot } = require('./lib/boardSnapshot');
 const { prepareNewCardFrontmatter } = require('./lib/cardLifecycle');
@@ -4985,7 +4986,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
 
     case 'createList': {
       const listPath = requireWritablePath(event.sender, args[0]);
-      await fsPromises.mkdir(listPath);
+      await createListDirectory(listPath);
       return { ok: true };
     }
 

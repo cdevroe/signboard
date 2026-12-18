@@ -554,6 +554,6 @@ Explicit reorders must name each visible item exactly once. Leave out hidden met
 
 See [CLI/MCP board operations](./automation.md) for the full parity matrix, settings JSON examples, destination rules, and ordering behavior. These mutation commands execute immediately.
 
-List ordering shares desktop rename retries and rollback. If an incomplete reorder leaves `.signboard-list-order.json`, preserve it with a board backup before recovery; subsequent list reorders will fail until the record is resolved.
+When a list move leaves `.signboard-list-order.json` behind, wait 30 seconds and retry. If all folders match the completed move or the original order and workflow settings agree, Signboard saves the record as `.signboard-list-order.recovered-<id>.json` and continues. If recovery remains blocked, back up the entire board including hidden files and contact support. Keep the original folder names and recovery file intact.
 
 List and board rename commands support capitalization-only changes on case-insensitive filesystems, while still rejecting a distinct existing destination.
