@@ -3527,6 +3527,48 @@ test('keeps the editor scroll position when toggling a task checkbox control', a
   expect(finalScrollTop).toBeGreaterThan(initialScrollTop - 10);
 });
 
+test('shows Markdown emphasis in italics while editing card notes', async ({ page }) => {
+  await openFirstCardInEditor(page);
+  const editor = page.locator('#cardEditorOverType');
+  await editor.locator('.overtype-input').fill('Normal *italic* and _also italic_');
+  const preview = editor.locator('.overtype-preview');
+  const emphasis = preview.locator('em');
+  await expect(emphasis).toHaveCount(2);
+  for (const span of await emphasis.all()) {
+    await expect(span).toHaveCSS('font-style', 'italic');
+    await expect(span).toHaveCSS('color', await preview.evaluate((node) => getComputedStyle(node).color));
+    await expect(span.locator('.syntax-marker').first()).toHaveCSS('font-style', 'normal');
+  }
+});
+
+test('displays literal angle brackets in inline code while typing and after reopening', async ({ page, boardRoot }) => {
+  await openFirstCardInEditor(page);
+  const input = page.locator('#cardEditorOverType .overtype-input');
+  const preview = page.locator('#cardEditorOverType .overtype-preview');
+  await input.fill('``');
+  await input.evaluate((node) => node.setSelectionRange(1, 1));
+  await page.keyboard.insertText('<');
+  await expect(preview.locator('code')).toHaveText('`<`');
+  await page.keyboard.insertText('?php echo "A & B"; ?>');
+  const inline = '`<?php echo "A & B"; ?>`';
+  await expect(input).toHaveValue(inline);
+  await expect(preview.locator('code')).toHaveText(inline);
+
+  const samples = [inline, '``<demo-tag> &lt; ` &amp;``', '`x < y && y > 0`'];
+  const body = samples.join(' and ') + '\n```html\n<demo-tag> &lt;\n```';
+  await input.fill(body);
+  const checkPreview = async () => {
+    await expect(preview.locator('code')).toHaveText([...samples, '<demo-tag> &lt;']);
+    await expect(preview.locator('demo-tag')).toHaveCount(0);
+  };
+  await checkPreview();
+  await page.locator('#cardEditorClose').click();
+  const cardPath = path.join(boardRoot, '000-To-do-stock', '000-plan-release-stock.md');
+  await expect.poll(async () => (await cardFrontmatter.readCard(cardPath)).body.trimEnd()).toBe(body);
+  await openFirstCardInEditor(page);
+  await checkPreview();
+});
+
 test('keeps bold-at-start list items aligned with editor caret metrics', async ({ page }) => {
   await openFirstCardInEditor(page);
 

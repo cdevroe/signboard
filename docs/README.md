@@ -2,7 +2,7 @@
 
 Signboard stores boards as folders and cards as Markdown files. These guides describe the 1.7.x app and its automation interfaces.
 
-Signboard 1.7.9 reduces repeated work when loading boards and checking due dates. It also protects Markdown notes when switching cards and improves how the CLI and MCP server handle simultaneous edits. The desktop, CLI and MCP server now ignore hidden files such as macOS metadata when listing and ordering cards.
+Signboard 1.7.9 reduces repeated work when loading boards and checking due dates. It also protects Markdown notes when switching cards and improves how the CLI and MCP server handle simultaneous edits. The editor shows italics and displays angle brackets in inline code as typed. The desktop, CLI and MCP server now ignore hidden files such as macOS metadata when listing and ordering cards.
 
 ## Choose a guide
 

@@ -1,3 +1,27 @@
+// OverType escapes each line and then escapes inline code a second time.
+// Remove just that extra layer from code spans, keeping markup safely escaped.
+// Skip the workaround when the bundled parser no longer needs it.
+function configureCardEditorInlineCode(parser) {
+    if (!parser?.parseInlineElements || !parser.parseLine('`<`').includes('&amp;lt;')) {
+        return;
+    }
+
+    const parseInlineElements = parser.parseInlineElements;
+    parser.parseInlineElements = function (line) {
+        const html = parseInlineElements.call(this, line);
+        if (!html.includes('&amp;') || !html.includes('<code>')) {
+            return html;
+        }
+        return html.replace(/<code>.*?<\/code>/g, (code) =>
+            code.replace(/&amp;(?=(?:lt|gt|amp|quot|#39);)/g, '&')
+        );
+    };
+}
+
+if (typeof OverType !== 'undefined') {
+    configureCardEditorInlineCode(OverType.MarkdownParser);
+}
+
 function getEditorFrontmatter() {
     const state = document.getElementById('cardEditorCardMetadata').value;
 

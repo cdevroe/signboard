@@ -126,6 +126,8 @@ Click a card to open it. In the card editor you can:
 
 The card body is Markdown, so plain text notes, headings, lists, and checklists all work naturally. If you edit the file outside Signboard, a line containing `---` after the closing frontmatter fence stays in your notes, even when the frontmatter is empty.
 
+Use `*italics*` or `_italics_` for emphasis while typing. Enclose code in backticks to display characters such as `<`, `>` and `&` literally.
+
 Raw `http://`, `https://`, and `www.` URLs in the body stay as plain Markdown text. When the cursor is in one, Signboard shows a small open-link control; Cmd/Ctrl-clicking the URL also opens it in your default browser.
 
 The editor shows when the card was created and when it was last updated. Newer cards use Signboard's card metadata for the created date; older cards fall back to filesystem timestamps.
