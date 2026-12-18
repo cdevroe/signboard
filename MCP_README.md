@@ -263,7 +263,9 @@ The generated JSON uses this structure. This macOS example is illustrative; copy
 - `signboard_list_board_views` reports the board-scoped Kanban and Table views; dated Calendar/This Week/Day/Agenda planning is handled by the desktop Planner overlay.
 - `signboard_update_card` waits for a CLI edit holding the same card lock, then reads the latest contents before applying changes. Dry runs leave the file unlocked.
 - Card reads/writes use Signboard's existing frontmatter logic (`lib/cardFrontmatter.js`), including optional `start` and `due` fields.
-- `signboard_create_card` and `signboard_update_card` normalize literal `\n` / `\N` escape sequences in body input into real line breaks.
+- `signboard_list_boards` checks direct children of allowed roots even at `maxDepth: 0`. The default depth of two also finds boards such as `Groups/Clients/Launch`.
+- `signboard_list_lists` and `signboard_list_cards` omit hidden entries. Use the returned names for explicit reorders.
+- `signboard_create_card` and `signboard_update_card` accept literal `\n`, `\N`, `\r` and `\r\n` alongside real line breaks. They preserve Windows drive and UNC paths. Quote paths containing spaces to make their boundaries clear.
 - `signboard_update_card` can replace a Markdown heading section (`replaceSection` + `body`), insert text after a heading (`insertAfterHeading` + `insertText`), append a note under `## Notes` (`addNote`), and clear/add/remove labels without replacing the full body.
 - `dryRun: true` on card create/update/duplicate returns the planned card payload without writing a file.
 - Board settings use Signboard's existing settings logic (`lib/boardLabels.js`).

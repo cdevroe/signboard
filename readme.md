@@ -2,7 +2,7 @@
 
 Signboard is a local-first desktop kanban app that stores your lists as directories and cards as Markdown files on disk.
 
-Signboard 1.7.9 reduces repeated work when loading boards and checking due dates. It also protects Markdown notes when switching cards and improves how the CLI and MCP server handle simultaneous edits.
+Signboard 1.7.9 reduces repeated work when loading boards and checking due dates. It also protects Markdown notes when switching cards and improves how the CLI and MCP server handle simultaneous edits. The desktop, CLI and MCP server now ignore hidden files such as macOS metadata when listing and ordering cards.
 
 Signboard is free for personal use. If you are using Signboard for your work, it would be appreciated if you make the commercial-use sponsorship payment to support future development. See the app's "Sponsor" button.
 

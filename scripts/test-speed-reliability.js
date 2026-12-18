@@ -5,6 +5,8 @@ const os = require('os');
 const path = require('path');
 
 const archive = require('../lib/archive');
+const { orderCards } = require('../lib/automation');
+const { discoverBoards } = require('../lib/boardDiscovery');
 const appSettings = require('../lib/appSettings');
 const boardDuplication = require('../lib/boardDuplication');
 const boardLabels = require('../lib/boardLabels');
@@ -43,7 +45,18 @@ async function testDotEntriesExcludedFromSnapshotAndListReorder(tempRoot) {
   assert.deepEqual(snapshot.lists.map((l) => l.listName), ['000-Alpha-stock', '001-Beta-stock']);
   assert.deepEqual(snapshot.lists[0].cards.map((c) => c.cardName), ['000-real-card-ab123.md']);
 
-  await reorderListDirectories(board, [listB, listA]);
+  const visible = (await cliBoard.listCards(board)).map((card) => card.fileName);
+  assert.deepEqual(visible, ['000-real-card-ab123.md']);
+  await orderCards(board, 'Alpha', visible);
+  assert.equal(await fs.readFile(path.join(listA, '._000-ghost-abcde.md'), 'utf8'), 'appledouble');
+
+  const unchanged = await cliBoard.renameList(board, 'Alpha', 'Alpha');
+  assert.equal(unchanged.before.cardCount, 1);
+  assert.equal(unchanged.after.cardCount, 1);
+  const renamed = await cliBoard.renameList(board, 'Alpha', 'Later');
+  assert.equal(renamed.before.cardCount, 1);
+  assert.equal(renamed.after.cardCount, 1);
+  await reorderListDirectories(board, [listB, renamed.after.path]);
   const entries = (await fs.readdir(board)).sort();
   assert(entries.includes('.git'), 'expected .git directory to remain untouched');
   assert(entries.includes('.obsidian'), 'expected .obsidian directory to remain untouched');
@@ -220,7 +233,7 @@ async function testArchiveRestoreWithDsStoreAndSafeAsValidation(tempRoot) {
 }
 
 async function testDuplicationPreservesWhitespaceAndSkipsLocks(tempRoot) {
-  const board = path.join(tempRoot, 'dupe-source');
+  const board = path.join(tempRoot, 'dupe-source.tmp');
   const list = path.join(board, '000-Todo-stock');
   const parent = path.join(tempRoot, 'dupe-parent');
   await fs.mkdir(list, { recursive: true });
@@ -234,6 +247,15 @@ async function testDuplicationPreservesWhitespaceAndSkipsLocks(tempRoot) {
   await fs.writeFile(path.join(board, '.signboard-list-order.json'), '{}', 'utf8');
   await fs.writeFile(path.join(board, 'board-settings.md.sb-lock'), '123', 'utf8');
 
+  const notes = path.join(board, 'Notes.tmp');
+  await fs.mkdir(notes);
+  await fs.writeFile(path.join(notes, 'research.md'), 'Important notes');
+  await fs.writeFile(path.join(board, 'draft.tmp'), 'In progress');
+  const atomicTemp = '.board-settings.md.123.1797612300000.74c3b94b-543d-483c-805e-9a30d1e51e33.tmp';
+  await fs.writeFile(path.join(board, atomicTemp), 'partial');
+  const stagedTemp = '__sbtmp-1797612300000-abc123-001.tmp';
+  await fs.writeFile(path.join(list, stagedTemp), 'partial');
+
   const result = await boardDuplication.duplicateBoard({
     sourceBoardRoot: board,
     destinationParentPath: parent,
@@ -246,6 +268,26 @@ async function testDuplicationPreservesWhitespaceAndSkipsLocks(tempRoot) {
   const rootEntries = await fs.readdir(result.boardRoot);
   assert(!rootEntries.includes('.signboard-list-order.json'));
   assert(!rootEntries.includes('board-settings.md.sb-lock'));
+  assert(!rootEntries.includes(atomicTemp));
+  assert(!(await fs.readdir(copiedList)).includes(stagedTemp));
+  assert.equal(await fs.readFile(path.join(result.boardRoot, 'Notes.tmp', 'research.md'), 'utf8'), 'Important notes');
+  assert.equal(await fs.readFile(path.join(result.boardRoot, 'draft.tmp'), 'utf8'), 'In progress');
+}
+
+async function testBoardDiscoveryDepthAndOverlap(tempRoot) {
+  const root = path.join(tempRoot, 'discovery');
+  const launch = path.join(root, 'Groups', 'Clients', 'Launch');
+  const first = path.join(root, 'Alpha');
+  const second = path.join(root, 'target');
+  for (const board of [first, second, launch]) {
+    await fs.mkdir(path.join(board, '000-Todo-stock'), { recursive: true });
+  }
+  const scan = async (options) => (await discoverBoards({ allowedRoots: [root], ...options }))
+    .boards.map((board) => board.boardRoot);
+  assert.deepEqual(await scan({ maxDepth: 0 }), [first, second]);
+  assert.deepEqual(await scan({ maxDepth: 1 }), [first, second]);
+  assert.deepEqual(await scan({}), [first, second, launch]);
+  assert.deepEqual(await scan({ trustedBoardRoots: [first], limit: 2 }), [first, second]);
 }
 
 async function testCliFastIdLookupBooleanFlagsAndTemplatePrefix(tempRoot) {
@@ -327,7 +369,9 @@ async function testMcpSplitChunkHeaderAndWindowsPathBody(tempRoot) {
         boardRoot: board,
         listName: '000-Todo-stock',
         title: 'Windows Path Card',
-        body: 'See C:\\Users\\new\\notes.md and C:\\Notes\\readme.md',
+        body: 'one\\Ntwo\r\nfirst\nsecond\\nthird\\rfourth\\r\\nfifth\\n'
+          + 'C:\\Program Files\\new\\notes.md and "D:\\Files v1.0\\readme.md"\\n'
+          + 'See C:\\Users\\new\\notes.md and C:\\Notes\\readme.md or \\\\server\\notes\\readme.md then\\nend',
       },
     },
   });
@@ -352,7 +396,9 @@ async function testMcpSplitChunkHeaderAndWindowsPathBody(tempRoot) {
   assert.equal(parsed.result.isError, undefined);
   assert.equal(
     parsed.result.structuredContent.card.body,
-    'See C:\\Users\\new\\notes.md and C:\\Notes\\readme.md',
+    'one\ntwo\nfirst\nsecond\nthird\nfourth\nfifth\n'
+      + 'C:\\Program Files\\new\\notes.md and "D:\\Files v1.0\\readme.md"\n'
+      + 'See C:\\Users\\new\\notes.md and C:\\Notes\\readme.md or \\\\server\\notes\\readme.md then\nend',
   );
 }
 
@@ -444,6 +490,7 @@ async function main() {
     await testFailedMovesPreserveBothLists(tempRoot);
     await testArchiveRestoreWithDsStoreAndSafeAsValidation(tempRoot);
     await testDuplicationPreservesWhitespaceAndSkipsLocks(tempRoot);
+    await testBoardDiscoveryDepthAndOverlap(tempRoot);
     await testCliFastIdLookupBooleanFlagsAndTemplatePrefix(tempRoot);
     await testMcpSplitChunkHeaderAndWindowsPathBody(tempRoot);
     await testObsidianKanbanSettingsStripped(tempRoot);

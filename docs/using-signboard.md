@@ -409,7 +409,7 @@ The board `General` section lets you:
 - move the board folder to a new location
 - duplicate the board into a chosen folder with a chosen board name
 
-Duplicating a board copies the board folder, lists, cards, labels, settings, archive contents, and linked objects. Signboard gives copied cards fresh card IDs and updates their `signboard://open-card` links so the new board does not collide with the original.
+Duplicating a board copies the board folder, lists, cards, labels, settings, archive contents, and linked objects. Signboard gives copied cards fresh card IDs and updates their `signboard://open-card` links so the new board does not collide with the original. The copy keeps your files and folders ending in `.tmp` and skips Signboard’s temporary writes, locks and list recovery records.
 
 ### Labels
 

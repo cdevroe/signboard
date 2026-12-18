@@ -53,6 +53,35 @@ async function testZshInstall() {
   assert.strictEqual(secondProfile.match(/Signboard CLI/g).length, 2);
 }
 
+async function testLinkedProfileAndWrapper() {
+  if (process.platform === 'win32') return;
+  const homeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'signboard-linked-profile-'));
+  try {
+    const profile = path.join(homeDir, '.zprofile');
+    const target = path.join(homeDir, 'dotfiles', 'zprofile');
+    const wrapper = path.join(homeDir, '.local', 'bin', 'signboard');
+    await fs.mkdir(path.dirname(target));
+    await fs.mkdir(path.dirname(wrapper), { recursive: true });
+    await fs.writeFile(target, 'export ORIGINAL=1\n', { mode: 0o600 });
+    await fs.symlink('dotfiles/zprofile', profile);
+    await fs.symlink(path.join(homeDir, 'dotfiles', 'wrapper'), wrapper);
+    const options = { homeDir, shellPath: '/bin/zsh', platform: 'darwin' };
+    await installCliForCurrentUser(options);
+    const updated = await readFile(target);
+    assert.ok(updated.startsWith('export ORIGINAL=1\n'));
+    assert.ok(updated.includes(PROFILE_BLOCK_START));
+    assert.strictEqual((await fs.stat(target)).mode & 0o777, 0o600);
+    const second = await installCliForCurrentUser(options);
+    assert.ok(second.untouchedProfiles.includes(profile));
+    assert.strictEqual(await readFile(target), updated);
+    assert.strictEqual(await fs.readlink(profile), 'dotfiles/zprofile');
+    assert.ok((await fs.lstat(wrapper)).isSymbolicLink());
+    assert.ok((await readFile(wrapper)).includes(CLI_WRAPPER_MARKER));
+  } finally {
+    await fs.rm(homeDir, { recursive: true, force: true });
+  }
+}
+
 async function testFishInstall() {
   const homeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'signboard-cli-install-fish-'));
   await installCliForCurrentUser({
@@ -76,6 +105,7 @@ async function testFishInstall() {
 
 async function main() {
   await testZshInstall();
+  await testLinkedProfileAndWrapper();
   await testFishInstall();
   console.log('CLI install tests passed.');
 }
