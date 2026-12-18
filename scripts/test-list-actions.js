@@ -3,7 +3,7 @@ const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const { reorderListDirectories } = require('../lib/cardOrdering');
+const { createListDirectory, reorderListDirectories } = require('../lib/cardOrdering');
 
 const recoveryFile = '.signboard-list-order.json';
 const names = ['000-Inbox-stock', '001-To Do-stock', '002-This Week-stock', '003-Done-stock'];
@@ -27,7 +27,7 @@ async function fixture(action) {
     const context = vm.createContext({
       window: { boardRoot: root, alert: (text) => alerts.push(text), board: {
         listLists: lists,
-        createList: (target) => fs.mkdir(target),
+        createList: createListDirectory,
         reorderLists: (paths) => reorderListDirectories(root, paths),
         moveList: () => { throw new Error('Renderer must never stage list renames'); },
       } },
@@ -56,7 +56,94 @@ async function assertOriginalCards(root) {
   assert.equal(await fs.readFile(path.join(root, 'board-settings.md'), 'utf8'), settings);
 }
 
+async function ageRecovery(root) {
+  const old = new Date(Date.now() - 60000);
+  await fs.utimes(path.join(root, recoveryFile), old, old);
+}
+
+async function leaveRecoveryRecord(root, invoke, alerts) {
+  // Reproduce a 1.7.8 cleanup failure after the folders reached their final names.
+  const unlink = fs.unlink;
+  try {
+    fs.unlink = async (file) => {
+      if (path.basename(file) === recoveryFile) throw Object.assign(new Error('Locked'), { code: 'EPERM' });
+      return unlink(file);
+    };
+    await invoke('left');
+    assert.match(alerts.shift(), /recovery record could not be removed/);
+  } finally { fs.unlink = unlink; }
+  await ageRecovery(root);
+  return fs.readFile(path.join(root, recoveryFile), 'utf8');
+}
+
+async function testSettledRecovery() {
+  for (const operation of ['add', 'move']) {
+    await fixture(async ({ root, lists, invoke, alerts }) => {
+      const original = await leaveRecoveryRecord(root, invoke, alerts);
+      if (operation === 'move') await fs.mkdir(path.join(root, '004-Delegate-abcde'));
+      const order = await lists();
+      const moved = order[0];
+      if (operation === 'add') {
+        const before = order.map((n) => path.join(root, n));
+        await createListDirectory(path.join(root, '004-Delegate-abcde'));
+        await reorderListDirectories(root, [before[0], path.join(root, '004-Delegate-abcde'), ...before.slice(1)]);
+        assert.equal((await lists())[1], '001-Delegate-abcde');
+      } else {
+        const paths = order.map((n) => path.join(root, n));
+        await reorderListDirectories(root, [paths[0], paths[1], paths[2], paths[4], paths[3]]);
+        assert.equal((await lists())[3], '003-Delegate-abcde');
+      }
+      assert.equal(await fs.readFile(path.join(root, moved, '000-card-abcde.md'), 'utf8'), content(names[1]));
+      const entries = await fs.readdir(root);
+      assert(!entries.includes(recoveryFile));
+      assert(!entries.some((n) => n.startsWith('__sbtmp-')));
+      const backup = entries.find((n) => n.startsWith('.signboard-list-order.recovered-'));
+      assert.equal(await fs.readFile(path.join(root, backup), 'utf8'), original);
+    });
+  }
+
+  await fixture(async ({ root, invoke, alerts, lists }) => {
+    const journal = await leaveRecoveryRecord(root, invoke, alerts);
+    const record = JSON.parse(journal);
+    for (const e of record.entries.filter((entry) => entry.temporary)) {
+      await fs.rename(path.join(root, e.final), path.join(root, e.original));
+    }
+    await invoke('add');
+    assert.deepEqual(alerts, []);
+    assert.equal((await lists())[1], '001-Today-abcde');
+    assert(!(await fs.readdir(root)).includes(recoveryFile));
+  });
+
+  await fixture(async ({ root, invoke, alerts, lists }) => {
+    const file = path.join(root, recoveryFile);
+    const valid = await leaveRecoveryRecord(root, invoke, alerts);
+    const before = await lists();
+    for (const bad of ['{', '{}', valid.replace('001-To Do-stock', '../unsafe'), valid.replace('000-To Do-stock', '000-Other-stock')]) {
+      await fs.writeFile(file, bad);
+      await ageRecovery(root);
+      await assert.rejects(reorderListDirectories(root, []), /recovery is required/);
+      assert.equal(await fs.readFile(file, 'utf8'), bad);
+    }
+    await fs.writeFile(file, valid);
+    await assert.rejects(createListDirectory(path.join(root, '004-Delegate-abcde')), /Wait 30 seconds/);
+    await ageRecovery(root);
+    await fs.writeFile(path.join(root, 'board-settings.md'), settings.replace('003-Done-stock', names[1]));
+    await assert.rejects(reorderListDirectories(root, []), /recovery is required/);
+    await fs.writeFile(path.join(root, 'board-settings.md'), settings);
+    assert.deepEqual(await lists(), before);
+    await fs.mkdir(path.join(root, names[1]));
+    await assert.rejects(reorderListDirectories(root, []), /recovery is required/);
+    assert.equal(await fs.readFile(file, 'utf8'), valid);
+  });
+
+  await fixture(async ({ root }) => {
+    // A blank board creates the starter lists concurrently.
+    await Promise.all(['A', 'B', 'C'].map((n) => createListDirectory(path.join(root, n))));
+  });
+}
+
 async function run() {
+  await testSettledRecovery();
   for (const [input, expected] of [
     ['Release 1.7: QA', 'Release 1.7 QA'],
     ['Phase.2/3', 'Phase.23'],
@@ -172,6 +259,7 @@ async function run() {
       assert.equal(await fs.readFile(path.join(root, entry.temporary || entry.original, '000-card-abcde.md'), 'utf8'), content(name));
     }
     fs.rename = originalRename;
+    await ageRecovery(root);
     await assert.rejects(reorderListDirectories(root, (await lists()).map((n) => path.join(root, n))), /recovery is required/);
     assert.equal(await fs.readFile(path.join(root, recoveryFile), 'utf8'), record);
   });

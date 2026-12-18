@@ -76,7 +76,7 @@ Lists can be reordered visually in the board. Since list order is stored in the 
 
 You can also open a list's actions menu and choose `Move list left` or `Move list right`.
 
-List ordering retries temporary folder locks and restores the previous names if it cannot complete. If a new list was created but positioning failed, it remains at the end after a successful rollback; check the board before adding it again. Signboard displays a failure message. If recovery itself is blocked, preserve the entire board and its hidden `.signboard-list-order.json` file, which records the original folder names, before attempting repairs. Further reordering is blocked until recovery is resolved.
+If an earlier attempt left a new list at the far right, move that list instead of creating it again. When a list move leaves `.signboard-list-order.json` behind, wait 30 seconds and retry. If all folders match the completed move or the original order and workflow settings agree, Signboard saves the record as `.signboard-list-order.recovered-<id>.json` and continues. If recovery remains blocked, back up the entire board including hidden files and contact support. Keep the original folder names and recovery file intact.
 
 ### Order a list by due date
 

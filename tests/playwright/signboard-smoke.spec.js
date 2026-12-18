@@ -2438,6 +2438,33 @@ test('adds a new list to the right of the invoking list from the list actions po
   }).toMatch(/^001-Review-[A-Za-z0-9]{5}$/);
 });
 
+test('inserts and moves a list after a completed reorder left a recovery record', async ({ page, boardRoot }) => {
+  const marker = '.signboard-list-order.json';
+  const record = JSON.stringify({ version: 1, entries: [
+    { original: '001-To-do-stock', temporary: '__sbtmp-1700000000000-abc123-001.tmp', final: '000-To-do-stock' },
+    { original: '000-Doing-stock', temporary: '__sbtmp-1700000000000-abc123-000.tmp', final: '001-Doing-stock' },
+    { original: '002-Done-stock', temporary: null, final: '002-Done-stock' },
+  ] });
+  const old = new Date(Date.now() - 60000);
+  await fs.writeFile(path.join(boardRoot, marker), record, { flag: 'wx' });
+  await fs.utimes(path.join(boardRoot, marker), old, old);
+  const titles = page.locator('.list .list-header span[contenteditable="true"]');
+  await page.locator('.list-actions-button').first().click();
+  await page.locator('#listActionsPopover').getByRole('button', { name: 'Add new list' }).click();
+  await page.locator('#userInputListName').fill('Delegate');
+  await page.locator('#btnAddList').click();
+  await expect(titles).toHaveText(['To-do', 'Delegate', 'Doing', 'Done']);
+  await page.locator('.list-actions-button').nth(1).click();
+  await page.locator('#listActionsPopover').getByRole('button', { name: 'Move list left' }).click();
+  await expect(titles).toHaveText(['Delegate', 'To-do', 'Doing', 'Done']);
+  const files = await fs.readdir(boardRoot);
+  expect(files).not.toContain(marker);
+  const backup = files.find((name) => name.startsWith('.signboard-list-order.recovered-'));
+  expect(await fs.readFile(path.join(boardRoot, backup), 'utf8')).toBe(record);
+  const card = await cardFrontmatter.readCard(path.join(boardRoot, '001-To-do-stock', '000-plan-release-stock.md'));
+  expect(card.body).toBe('Outline the next release notes draft.');
+});
+
 test('creates lists with punctuation after a period using portable folder names', async ({ page, boardRoot }) => {
   await page.locator('.list-actions-button').first().click();
   await page.locator('#listActionsPopover').getByRole('button', { name: 'Add new list' }).click();
