@@ -37,6 +37,47 @@ function getDroppedFilePaths(files) {
     .filter(Boolean);
 }
 
+const dueDateFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+});
+const formattedDueDateCache = new Map();
+
+function formatDueDateLocally(rawDateValue) {
+  const dateString = String(rawDateValue || '').trim();
+  if (!dateString) {
+    return '';
+  }
+
+  if (formattedDueDateCache.has(dateString)) {
+    return formattedDueDateCache.get(dateString);
+  }
+
+  const match = dateString.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  let formatted = dateString;
+  if (match) {
+    const year = Number(match[1]);
+    const monthIndex = Number(match[2]) - 1;
+    const day = Number(match[3]);
+    const dateToDisplay = new Date(year, monthIndex, day);
+
+    if (
+      !Number.isNaN(dateToDisplay.getTime()) &&
+      dateToDisplay.getFullYear() === year &&
+      dateToDisplay.getMonth() === monthIndex &&
+      dateToDisplay.getDate() === day
+    ) {
+      formatted = dueDateFormatter.format(dateToDisplay);
+    }
+  }
+
+  if (formattedDueDateCache.size >= 2000) {
+    formattedDueDateCache.clear();
+  }
+  formattedDueDateCache.set(dateString, formatted);
+  return formatted;
+}
+
 contextBridge.exposeInMainWorld('board', {
   authorizeBoardSelection: async (selectionToken) => invokeBoard('authorizeBoardSelection', selectionToken),
   adoptLegacyBoardRoots: async (boardRoots) => invokeBoard('adoptLegacyBoardRoots', boardRoots),
@@ -52,7 +93,7 @@ contextBridge.exposeInMainWorld('board', {
     return cardFileName.slice(cardFileName.length - 8, cardFileName.length - 3);
   },
   getCardTitle: async (filePath) => invokeBoard('getCardTitle', filePath),
-  formatDueDate: async (dateString) => invokeBoard('formatDueDate', dateString),
+  formatDueDate: async (dateString) => formatDueDateLocally(dateString),
   getCardFileName: (filePath) => getNormalizedBaseName(filePath),
   getListDirectoryName: (filePath) => getNormalizedBaseName(filePath),
   listDirectories: async (root) => invokeBoard('listDirectories', root),

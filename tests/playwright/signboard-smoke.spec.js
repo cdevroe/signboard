@@ -3527,6 +3527,48 @@ test('keeps the editor scroll position when toggling a task checkbox control', a
   expect(finalScrollTop).toBeGreaterThan(initialScrollTop - 10);
 });
 
+test('shows Markdown emphasis in italics while editing card notes', async ({ page }) => {
+  await openFirstCardInEditor(page);
+  const editor = page.locator('#cardEditorOverType');
+  await editor.locator('.overtype-input').fill('Normal *italic* and _also italic_');
+  const preview = editor.locator('.overtype-preview');
+  const emphasis = preview.locator('em');
+  await expect(emphasis).toHaveCount(2);
+  for (const span of await emphasis.all()) {
+    await expect(span).toHaveCSS('font-style', 'italic');
+    await expect(span).toHaveCSS('color', await preview.evaluate((node) => getComputedStyle(node).color));
+    await expect(span.locator('.syntax-marker').first()).toHaveCSS('font-style', 'normal');
+  }
+});
+
+test('displays literal angle brackets in inline code while typing and after reopening', async ({ page, boardRoot }) => {
+  await openFirstCardInEditor(page);
+  const input = page.locator('#cardEditorOverType .overtype-input');
+  const preview = page.locator('#cardEditorOverType .overtype-preview');
+  await input.fill('``');
+  await input.evaluate((node) => node.setSelectionRange(1, 1));
+  await page.keyboard.insertText('<');
+  await expect(preview.locator('code')).toHaveText('`<`');
+  await page.keyboard.insertText('?php echo "A & B"; ?>');
+  const inline = '`<?php echo "A & B"; ?>`';
+  await expect(input).toHaveValue(inline);
+  await expect(preview.locator('code')).toHaveText(inline);
+
+  const samples = [inline, '``<demo-tag> &lt; ` &amp;``', '`x < y && y > 0`'];
+  const body = samples.join(' and ') + '\n```html\n<demo-tag> &lt;\n```';
+  await input.fill(body);
+  const checkPreview = async () => {
+    await expect(preview.locator('code')).toHaveText([...samples, '<demo-tag> &lt;']);
+    await expect(preview.locator('demo-tag')).toHaveCount(0);
+  };
+  await checkPreview();
+  await page.locator('#cardEditorClose').click();
+  const cardPath = path.join(boardRoot, '000-To-do-stock', '000-plan-release-stock.md');
+  await expect.poll(async () => (await cardFrontmatter.readCard(cardPath)).body.trimEnd()).toBe(body);
+  await openFirstCardInEditor(page);
+  await checkPreview();
+});
+
 test('keeps bold-at-start list items aligned with editor caret metrics', async ({ page }) => {
   await openFirstCardInEditor(page);
 
@@ -4832,4 +4874,73 @@ test('Planner label settings update the card board and restore the selected boar
     expect(await page.evaluate(async root => (await window.board.readBoardSettings(root)).labels, sourceRoot)).toEqual(originalLabels);
     expect(await page.evaluate(() => getPlannerState().cardContext)).toBeNull();
   }
+});
+
+test('opening another card and setting a start date never carries over the previous card body', async ({ page, boardRoot }) => {
+  const listPath = path.join(boardRoot, '000-To-do-stock');
+  const firstCardPath = path.join(listPath, '000-plan-release-stock.md');
+  const secondCardPath = path.join(listPath, '001-second-card-ab123.md');
+  const emptyCardPath = path.join(listPath, '002-empty-card-cd456.md');
+
+  const firstBody = 'First card unique body content.\n- [ ] First task';
+  const secondBody = 'Second card completely separate notes.\n- [ ] Second task';
+
+  await cardFrontmatter.writeCard(firstCardPath, {
+    frontmatter: { title: 'First card', due: '2026-04-05' },
+    body: firstBody,
+  });
+  await cardFrontmatter.writeCard(secondCardPath, {
+    frontmatter: { title: 'Second card' },
+    body: secondBody,
+  });
+  await cardFrontmatter.writeCard(emptyCardPath, {
+    frontmatter: { title: 'Empty body card' },
+    body: '',
+  });
+
+  await page.evaluate(async () => {
+    await renderBoard();
+  });
+
+  // 1) Open the first card and close it so OverType.destroyAll() runs.
+  await page.locator('.card').filter({ hasText: 'First card' }).click();
+  await expect(page.locator('#modalEditCard')).toBeVisible();
+  await expect(page.locator('#cardEditorOverType .overtype-input')).toHaveValue(firstBody);
+  await page.locator('#cardEditorClose').click();
+  await expect(page.locator('#modalEditCard')).toBeHidden();
+
+  // 2) Open the second card, verify its own body loaded (not the first card's),
+  //    wait past the autosave debounce, and set a start date in the editor.
+  await page.locator('.card').filter({ hasText: 'Second card' }).click();
+  await expect(page.locator('#modalEditCard')).toBeVisible();
+  await expect(page.locator('#cardEditorOverType .overtype-input')).toHaveValue(secondBody);
+  await page.waitForTimeout(450);
+
+  await page.locator('#cardEditorSetDatesLink').click();
+  await expect(page.locator('.card-date-popover')).toBeVisible();
+  await page.locator('.card-date-popover-row[data-field="start"] .card-date-popover-field').click();
+  const datepickerPopup = page.locator('.sb-themed-fdatepicker');
+  await expect(datepickerPopup).toBeVisible();
+  await datepickerPopup.getByRole('button', { name: 'Today' }).click();
+  await expect(datepickerPopup).toBeHidden();
+  await page.locator('#cardEditorClose').click();
+  await expect(page.locator('#modalEditCard')).toBeHidden();
+
+  // 3) Open the empty-body card, wait past debounce, and close it.
+  await page.locator('.card').filter({ hasText: 'Empty body card' }).click();
+  await expect(page.locator('#modalEditCard')).toBeVisible();
+  await expect(page.locator('#cardEditorOverType .overtype-input')).toHaveValue('');
+  await page.waitForTimeout(450);
+  await page.locator('#cardEditorClose').click();
+  await expect(page.locator('#modalEditCard')).toBeHidden();
+
+  const [firstAfter, secondAfter, emptyAfter] = await Promise.all([
+    cardFrontmatter.readCard(firstCardPath),
+    cardFrontmatter.readCard(secondCardPath),
+    cardFrontmatter.readCard(emptyCardPath),
+  ]);
+  expect(firstAfter.body).toBe(firstBody);
+  expect(secondAfter.body).toBe(secondBody);
+  expect(secondAfter.frontmatter.start).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(emptyAfter.body).toBe('');
 });

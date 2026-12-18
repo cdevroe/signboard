@@ -975,10 +975,10 @@ async function restorePlannerCardContext() {
   if (typeof flushBoardLabelSettingsSave === 'function') await flushBoardLabelSettingsSave();
   // Main-process archive/move/watch operations also own an active board root.
   // Restore their authorization context before exposing the original board.
+  state.cardContext = null;
   if (!await authorizeBoardAccess(context.boardRoot)) {
     throw new Error('Unable to restore the selected board after editing a Planner card.');
   }
-  state.cardContext = null;
   window.boardRoot = context.boardRoot;
   window.__boardLabelState = context.labelState;
   window.__boardSearchState = context.searchState;
@@ -1319,7 +1319,7 @@ function renderPlannerCalendarView(container, cardEntries) {
     return [];
   }
 
-  return sortableContainers.map((sortableContainer) => new Sortable(sortableContainer, createBoardCardSortableOptions({
+  return sortableContainers.map((sortableContainer) => () => new Sortable(sortableContainer, createBoardCardSortableOptions({
     group: 'planner-calendar-cards',
     animation: 150,
     draggable: '.planner-calendar-card',
@@ -1409,7 +1409,7 @@ function renderPlannerWeekView(container, cardEntries) {
     return [];
   }
 
-  return sortableContainers.map((sortableContainer) => new Sortable(sortableContainer, createBoardCardSortableOptions({
+  return sortableContainers.map((sortableContainer) => () => new Sortable(sortableContainer, createBoardCardSortableOptions({
     group: 'planner-week-cards',
     animation: 150,
     draggable: '.planner-this-week-card',
@@ -1540,16 +1540,16 @@ async function renderPlannerView() {
   const stagingEl = document.createElement('div');
   stagingEl.className = 'planner-staging';
   const activeView = getPlannerActiveView();
-  let sortables = [];
+  let sortableFactories = [];
 
   if (activeView === PLANNER_VIEW_IDS.THIS_WEEK) {
-    sortables = renderPlannerWeekView(stagingEl, cards);
+    sortableFactories = renderPlannerWeekView(stagingEl, cards);
   } else if (activeView === PLANNER_VIEW_IDS.DAY) {
-    sortables = renderPlannerDayView(stagingEl, cards);
+    sortableFactories = renderPlannerDayView(stagingEl, cards);
   } else if (activeView === PLANNER_VIEW_IDS.AGENDA) {
-    sortables = renderPlannerAgendaView(stagingEl, cards);
+    sortableFactories = renderPlannerAgendaView(stagingEl, cards);
   } else {
-    sortables = renderPlannerCalendarView(stagingEl, cards);
+    sortableFactories = renderPlannerCalendarView(stagingEl, cards);
   }
 
   if (errors.length > 0) {
@@ -1566,6 +1566,9 @@ async function renderPlannerView() {
 
   destroyPlannerSortables();
   plannerBody.replaceChildren(...Array.from(stagingEl.childNodes));
+  const sortables = sortableFactories
+    .map((factory) => (typeof factory === 'function' ? factory() : factory))
+    .filter(Boolean);
   storePlannerSortables(sortables);
   renderPlannerViewControls();
 
@@ -2051,6 +2054,10 @@ async function openPlannerView(options = {}) {
   if (!state.isOpen || requestedScope) {
     applyPlannerScope(requestedScope === 'current' ? 'current' : 'all');
   }
+  if (state.closeTimerId) {
+    clearTimeout(state.closeTimerId);
+    state.closeTimerId = null;
+  }
   state.isOpen = true;
   overlay.dataset.transitionDirection = String(options.transitionDirection || 'left');
   overlay.classList.remove('hidden', 'is-closing');
@@ -2077,11 +2084,16 @@ function closePlannerView(options = {}) {
   closePlannerFilterPopover();
   destroyPlannerSortables();
 
+  if (state.closeTimerId) {
+    clearTimeout(state.closeTimerId);
+    state.closeTimerId = null;
+  }
   if (overlay) {
     overlay.classList.add('is-closing');
     overlay.dataset.transitionDirection = String(options.transitionDirection || 'left');
     overlay.setAttribute('aria-hidden', 'true');
-    window.setTimeout(() => {
+    state.closeTimerId = window.setTimeout(() => {
+      state.closeTimerId = null;
       if (!getPlannerState().isOpen) {
         overlay.classList.add('hidden');
       }

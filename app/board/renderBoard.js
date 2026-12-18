@@ -357,24 +357,31 @@ async function renderBoard() {
     const activeBoardView = typeof getActiveBoardView === 'function'
       ? getActiveBoardView()
       : 'kanban';
-    const [snapshot] = await Promise.all([
-      readBoardSnapshotForRender(boardRoot, {
-        includeBoardSettings: false,
-        includeTimestamps: activeBoardView === 'table',
-        includeTaskItems: false,
-      }),
-      ensureBoardLabelsLoaded(),
-    ]);
+    const snapshot = await readBoardSnapshotForRender(boardRoot, {
+      includeBoardSettings: true,
+      includeTimestamps: activeBoardView === 'table',
+      includeTaskItems: false,
+    });
+
+    if (!isCurrentBoardRenderRequest(requestId)) {
+      return;
+    }
+
+    await ensureBoardLabelsLoaded({
+      boardRoot,
+      preloadedSettings: snapshot.boardSettings,
+    });
+
+    if (!isCurrentBoardRenderRequest(requestId)) {
+      return;
+    }
+
     const boardName = snapshot.boardName || window.board.getBoardName(boardRoot);
     const listsWithCards = snapshot.lists.map((listEntry) => ({
       listName: listEntry.listName,
       listPath: listEntry.listPath,
       cards: Array.isArray(listEntry.cards) ? listEntry.cards : [],
     }));
-
-    if (!isCurrentBoardRenderRequest(requestId)) {
-      return;
-    }
 
     updateBoardReadWarning(boardEl, snapshot);
 
@@ -460,6 +467,7 @@ async function renderBoard() {
             .map((list) => list.getAttribute('data-path'))
             .filter(Boolean);
 
+          window.listOrderInProgress = true;
           try {
             if (!window.board || typeof window.board.reorderLists !== 'function') {
               throw new Error('List reorder is unavailable.');
@@ -472,6 +480,7 @@ async function renderBoard() {
               announceSignboardStatus('List order could not be saved.');
             }
           } finally {
+            window.listOrderInProgress = false;
             await renderBoard();
           }
         }
@@ -484,6 +493,9 @@ async function renderBoard() {
       feather.replace();
     }
   } catch (error) {
+    if (!isCurrentBoardRenderRequest(requestId)) {
+      return;
+    }
     if (isMissingBoardPathError(error)) {
       console.warn(`Board path is missing: ${boardRoot}`, error);
       renderMissingBoardAlert(boardRoot);

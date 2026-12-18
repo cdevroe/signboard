@@ -245,8 +245,16 @@ window.addEventListener('DOMContentLoaded', () => {
 
 if (window.electronAPI && typeof window.electronAPI.onOmarchyThemeChanged === 'function') {
   window.electronAPI.onOmarchyThemeChanged((status) => {
+    const wasFollowing = typeof isFollowingOmarchyTheme === 'function' && isFollowingOmarchyTheme();
     if (typeof setAppOmarchyThemeStatus === 'function') {
       setAppOmarchyThemeStatus(status);
+    }
+    const isNowFollowing = typeof isFollowingOmarchyTheme === 'function' && isFollowingOmarchyTheme();
+    if (!wasFollowing && !isNowFollowing) {
+      if (typeof renderAppSettingsControls === 'function') {
+        renderAppSettingsControls();
+      }
+      return;
     }
     applyConfiguredAppTheme({ renderBoard: true })
       .then(() => {

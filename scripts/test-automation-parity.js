@@ -104,7 +104,11 @@ async function run() {
       const first = cli(['cards', 'create', '--list', todo, '--title', 'Alpha', '--body', 'Unique launch text', '--due', '2000-01-02', '--label', 'Urgent', '--json']);
       const second = cli(['cards', 'create', '--list', todo, '--title', 'Beta', '--body', `- [x] (due: 2000-01-01) Finished\n- [ ] (due: 2000-01-03) Open\nSee signboard://open-card?id=${first.id}`, '--json']);
       const third = cli(['cards', 'create', '--list', todo, '--title', 'Gamma', '--body', 'No dates', '--json']);
-      // Search semantics and timestamps are shared with the CLI; legacy list_cards is unchanged.
+      const sidecar = path.join(boardRoot, todo, '._' + first.fileName);
+      await fs.writeFile(sidecar, 'AppleDouble');
+      await fs.mkdir(path.join(boardRoot, '.obsidian'));
+      assert.deepEqual((await client.call('list_lists', { boardRoot })).listNames, [todo, doing, done]);
+      // Search semantics and timestamps are shared with the CLI.
       for (const [options, flags] of [
         [{ search: 'Unique launch', labels: ['Urgent'] }, ['--search', 'Unique launch', '--label', 'Urgent']],
         [{ due: 'overdue', dueSource: 'task' }, ['--due', 'overdue', '--due-source', 'task']],
@@ -154,6 +158,7 @@ async function run() {
       ordered = mode === 'cli' ? cli(['cards', 'reorder', '--list', todo, '--by', 'due', '--json'])
         : await client.call('reorder_cards', { boardRoot, listName: todo, orderBy: 'due' });
       assert.deepEqual((await Promise.all(ordered.cards.map((entry) => cards.readCard(entry.cardPath)))).map((card) => card.frontmatter.title), ['Alpha', 'Beta', 'Gamma']);
+      assert.equal(await fs.readFile(sidecar, 'utf8'), 'AppleDouble');
       const firstNow = cli(['cards', 'read', '--card', first.id, '--json']);
       const archived = mode === 'cli' ? cli(['cards', 'archive', '--card', first.id, '--json'])
         : await client.call('archive_card', { boardRoot, listName: todo, cardFile: firstNow.fileName });
@@ -167,6 +172,8 @@ async function run() {
       assert.deepEqual(cli(['settings', '--json']).workflow.completedListNames, [newDone]);
       const renamed = mode === 'cli' ? cli(['lists', 'rename', newDone, 'Finished work', '--json'])
         : await client.call('rename_list', { boardRoot, listName: newDone, newName: 'Finished work' });
+      assert.equal(renamed.before.cardCount, 0);
+      assert.equal(renamed.after.cardCount, 0);
       assert.deepEqual(cli(['settings', '--json']).workflow.completedListNames, [renamed.after.directoryName]);
       const listArchived = mode === 'cli' ? cli(['lists', 'archive', renamed.after.directoryName, '--json'])
         : await client.call('archive_list', { boardRoot, listName: renamed.after.directoryName });
@@ -176,6 +183,7 @@ async function run() {
       const copied = mode === 'cli' ? cli(['boards', 'duplicate', '--parent', allowed, '--name', `${mode}-copy`, '--json'])
         : await client.call('duplicate_board', { boardRoot, targetParentRoot: allowed, newBoardName: `${mode}-copy` });
       assert.equal(copied.cardsDuplicated, 3);
+      assert.equal(await fs.readFile(path.join(copied.boardRoot, listOrder.lists[2].listDirectoryName, path.basename(sidecar)), 'utf8'), 'AppleDouble');
       assert.deepEqual(await digest(boardRoot), sourceHash);
       const copiedCards = cli(['cards', '--board', copied.boardRoot, '--json']);
       assert.ok(copiedCards.every((card) => ![first.id, second.id, third.id].includes(card.id)));

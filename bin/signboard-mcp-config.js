@@ -13,7 +13,7 @@ async function printMcpConfig() {
   const desktopUserDataDir = getDefaultDesktopUserDataDir();
   const trustedBoardRoots = await readDesktopTrustedBoardRoots({ userDataDir: desktopUserDataDir });
   const defaultAllowedRoot = trustedBoardRoots.length > 0
-    ? trustedBoardRoots.join(path.delimiter)
+    ? ''
     : path.join(os.homedir(), 'Documents', 'Boards');
   const config = buildMcpConfigTemplate({
     executablePath: process.execPath,

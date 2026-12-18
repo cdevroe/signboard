@@ -955,17 +955,5 @@ async function createCardElement(cardPath, options = {}) {
     await openCardEditor();
   });
 
-  // Not used yet! Drop zone for attachments
-  cardEl.addEventListener('dragover', e => e.preventDefault());
-  cardEl.addEventListener('drop', async e => {
-    e.preventDefault();
-    // const filePath = e.dataTransfer.files[0].path;
-    // const dst = await window.board.copyExternal(filePath, path.dirname(cardPath));
-    // const newMd = `${md}\n![${path.basename(filePath)}](${path.basename(dst)})`;
-    // await window.board.writeCard(cardPath, newMd);
-    // const updatedCard = await createCardElement(cardPath);
-    // cardEl.parentNode.replaceChild(updatedCard, cardEl);
-  });
-
   return cardEl;
 }

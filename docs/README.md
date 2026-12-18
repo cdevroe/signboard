@@ -2,7 +2,7 @@
 
 Signboard stores boards as folders and cards as Markdown files. These guides describe the 1.7.x app and its automation interfaces.
 
-The upcoming 1.7.7 update fixes Windows card-editor moves and the starting folder for relinking missing Obsidian notes on network shares or drive roots. It also preserves Table bulk-edit drafts during filesystem refreshes. See the [1.7.7 release notes](./releases/1.7.7.md). Dotted list names also remove Windows-invalid punctuation correctly; capitalization-only renames and scrolling Planner filters work on smaller Windows desktops.
+Signboard 1.7.9 reduces repeated work when loading boards and checking due dates. It also protects Markdown notes when switching cards and improves how the CLI and MCP server handle simultaneous edits. The editor shows italics and displays angle brackets in inline code as typed. The desktop, CLI and MCP server now ignore hidden files such as macOS metadata when listing and ordering cards.
 
 ## Choose a guide
 

@@ -472,10 +472,10 @@ async function clearArchiveBrowserSearchFromKeyboard(searchInput) {
   state.searchQuery = '';
   resetArchiveBrowserPagination(state.activeTab);
   state.selectedEntryPath = '';
-  renderArchiveBrowserModal();
 
-  const selectedPath = syncArchiveBrowserSelection(getFilteredArchiveEntries());
-  renderArchiveBrowserModal();
+  const filteredEntries = getFilteredArchiveEntries();
+  const selectedPath = syncArchiveBrowserSelection(filteredEntries);
+  renderArchiveBrowserModal(filteredEntries);
   if (selectedPath) {
     await loadArchiveBrowserDetail(selectedPath);
   }
@@ -561,7 +561,7 @@ function handleArchiveBrowserResultKeydown(event) {
   }
 }
 
-function renderArchiveBrowserResults() {
+function renderArchiveBrowserResults(precomputedFilteredEntries) {
   const state = getArchiveBrowserState();
   const resultsEl = document.getElementById('archiveBrowserResults');
   const resultCountEl = document.getElementById('archiveBrowserResultCount');
@@ -570,7 +570,9 @@ function renderArchiveBrowserResults() {
   }
 
   const totalEntries = getArchiveEntriesForActiveTab();
-  const filteredEntries = getFilteredArchiveEntries();
+  const filteredEntries = Array.isArray(precomputedFilteredEntries)
+    ? precomputedFilteredEntries
+    : getFilteredArchiveEntries();
   syncArchiveBrowserSelection(filteredEntries);
   const visibleCount = Math.max(ARCHIVE_BROWSER_BATCH_SIZE, state.visibleCountByTab[state.activeTab] || ARCHIVE_BROWSER_BATCH_SIZE);
   const entriesToRender = filteredEntries.slice(0, visibleCount);
@@ -686,14 +688,16 @@ function renderArchiveBrowserResults() {
   resultCountEl.textContent = getArchiveBrowserResultCountLabel(filteredEntries, totalEntries);
 }
 
-function renderArchiveBrowserDetail() {
+function renderArchiveBrowserDetail(precomputedFilteredEntries) {
   const state = getArchiveBrowserState();
   const detailEl = document.getElementById('archiveBrowserDetail');
   if (!detailEl) {
     return;
   }
 
-  const filteredEntries = getFilteredArchiveEntries();
+  const filteredEntries = Array.isArray(precomputedFilteredEntries)
+    ? precomputedFilteredEntries
+    : getFilteredArchiveEntries();
   const selectedEntry = getSelectedArchiveEntry(filteredEntries);
   detailEl.innerHTML = '';
 
@@ -844,7 +848,7 @@ function renderArchiveBrowserDetail() {
   }
 }
 
-function renderArchiveRestoreDialog() {
+function renderArchiveRestoreDialog(precomputedFilteredEntries) {
   const state = getArchiveBrowserState();
   const dialogEl = document.getElementById('archiveRestoreDialog');
   const titleEl = document.getElementById('archiveRestoreTitle');
@@ -857,7 +861,9 @@ function renderArchiveRestoreDialog() {
     return;
   }
 
-  const filteredEntries = getFilteredArchiveEntries();
+  const filteredEntries = Array.isArray(precomputedFilteredEntries)
+    ? precomputedFilteredEntries
+    : getFilteredArchiveEntries();
   const selectedEntry = getSelectedArchiveEntry(filteredEntries);
   const restoreEntry = selectedEntry && selectedEntry.entryPath === state.restore.entryPath
     ? selectedEntry
@@ -935,7 +941,7 @@ function renderArchiveRestoreDialog() {
   confirmButton.textContent = state.restore.isSaving ? 'Restoring...' : 'Restore card';
 }
 
-function renderArchiveBrowserModal() {
+function renderArchiveBrowserModal(precomputedFilteredEntries) {
   const state = getArchiveBrowserState();
   const modal = getArchiveBrowserModal();
   const searchInput = document.getElementById('archiveBrowserSearchInput');
@@ -945,6 +951,10 @@ function renderArchiveBrowserModal() {
     return;
   }
 
+  const filteredEntries = Array.isArray(precomputedFilteredEntries)
+    ? precomputedFilteredEntries
+    : getFilteredArchiveEntries();
+
   cardsTab.classList.toggle('is-active', state.activeTab === ARCHIVE_BROWSER_TAB_IDS.CARDS);
   listsTab.classList.toggle('is-active', state.activeTab === ARCHIVE_BROWSER_TAB_IDS.LISTS);
   cardsTab.setAttribute('aria-selected', state.activeTab === ARCHIVE_BROWSER_TAB_IDS.CARDS ? 'true' : 'false');
@@ -952,9 +962,9 @@ function renderArchiveBrowserModal() {
   searchInput.value = state.searchQuery;
   searchInput.placeholder = getArchiveBrowserSearchPlaceholder();
   renderArchiveBrowserSortOptions();
-  renderArchiveBrowserResults();
-  renderArchiveBrowserDetail();
-  renderArchiveRestoreDialog();
+  renderArchiveBrowserResults(filteredEntries);
+  renderArchiveBrowserDetail(filteredEntries);
+  renderArchiveRestoreDialog(filteredEntries);
 }
 
 async function loadArchiveBrowserDetail(entryPath) {
@@ -1037,11 +1047,10 @@ async function refreshArchiveBrowserData() {
     };
     state.selectedEntryPath = previousSelectedEntryPath;
     state.isLoading = false;
-    renderArchiveBrowserModal();
 
     const filteredEntries = getFilteredArchiveEntries();
     const selectedPath = syncArchiveBrowserSelection(filteredEntries);
-    renderArchiveBrowserModal();
+    renderArchiveBrowserModal(filteredEntries);
     if (selectedPath) {
       await loadArchiveBrowserDetail(selectedPath);
     }
@@ -1134,12 +1143,19 @@ function openArchiveRestoreDialog(entry) {
     return Promise.resolve();
   }
 
-  return window.board.listLists(window.boardRoot).then((listNames) => {
+  const requestId = state.requestId;
+  const boardRoot = window.boardRoot;
+
+  return window.board.listLists(boardRoot).then((listNames) => {
+    if (requestId !== state.requestId || !isArchiveBrowserModalOpen() || window.boardRoot !== boardRoot) {
+      return;
+    }
+
     const names = Array.isArray(listNames) ? listNames : [];
     const availableLists = names.map((directoryName) => ({
       directoryName,
       displayName: getArchiveDisplayNameForList(directoryName),
-      path: `${window.boardRoot}${directoryName}`,
+      path: `${boardRoot}${directoryName}`,
     })).sort((left, right) => left.displayName.localeCompare(right.displayName, undefined, {
       numeric: true,
       sensitivity: 'base',
@@ -1332,11 +1348,10 @@ function setArchiveBrowserActiveTab(tabId) {
     : ARCHIVE_BROWSER_TAB_IDS.CARDS;
   resetArchiveBrowserPagination(state.activeTab);
   state.selectedEntryPath = '';
-  renderArchiveBrowserModal();
 
   const filteredEntries = getFilteredArchiveEntries();
   const selectedPath = syncArchiveBrowserSelection(filteredEntries);
-  renderArchiveBrowserModal();
+  renderArchiveBrowserModal(filteredEntries);
   if (selectedPath) {
     loadArchiveBrowserDetail(selectedPath).catch((error) => {
       console.error('Unable to load archive detail.', error);
@@ -1414,11 +1429,10 @@ function initializeArchiveBrowserControls() {
       state.searchQuery = String(event.currentTarget.value || '');
       resetArchiveBrowserPagination(state.activeTab);
       state.selectedEntryPath = '';
-      renderArchiveBrowserModal();
 
       const filteredEntries = getFilteredArchiveEntries();
       const selectedPath = syncArchiveBrowserSelection(filteredEntries);
-      renderArchiveBrowserModal();
+      renderArchiveBrowserModal(filteredEntries);
       if (selectedPath) {
         await loadArchiveBrowserDetail(selectedPath);
       }
@@ -1443,11 +1457,10 @@ function initializeArchiveBrowserControls() {
       state.sortKeyByTab[state.activeTab] = nextSortKey;
       resetArchiveBrowserPagination(state.activeTab);
       state.selectedEntryPath = '';
-      renderArchiveBrowserModal();
 
       const filteredEntries = getFilteredArchiveEntries();
       const selectedPath = syncArchiveBrowserSelection(filteredEntries);
-      renderArchiveBrowserModal();
+      renderArchiveBrowserModal(filteredEntries);
       if (selectedPath) {
         await loadArchiveBrowserDetail(selectedPath);
       }

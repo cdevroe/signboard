@@ -103,6 +103,17 @@ async function run() {
     assert(!noDueRaw.includes('\nstart:'), 'start field should be omitted when null/empty');
     assert(!noDueRaw.includes('\ndue:'), 'due field should be omitted when null/empty');
 
+    // The next Markdown divider belongs to the body, even when the first
+    // paragraph happens to look like YAML.
+    for (const newline of ['\n', '\r\n']) {
+      const body = ['title: keep this as text', '---', 'More notes', ''].join(newline);
+      await fs.writeFile(plainPath, '\uFEFF---' + newline + '---' + newline + body);
+      await updateFrontmatter(plainPath, { due: '2026-12-15' });
+      const saved = await readCard(plainPath);
+      assert.strictEqual(saved.body, body);
+      assert.strictEqual(saved.frontmatter.title, 'plain-note');
+    }
+
     console.log('Frontmatter tests passed.');
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

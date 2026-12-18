@@ -106,7 +106,7 @@ Signboard includes a menu helper at `Help` -> `Copy MCP Config`.
 - It copies a complete JSON config snippet to your clipboard.
 - It sets `command` to Signboard's current executable path and `args` to the bundled headless MCP entrypoint.
 - It includes `ELECTRON_RUN_AS_NODE=1`, so Electron starts as a Node process without initializing the desktop GUI lifecycle.
-- It includes `SIGNBOARD_MCP_READ_ONLY=false` and uses existing trusted board roots for `SIGNBOARD_MCP_ALLOWED_ROOTS` when available; otherwise it falls back to a starter `Documents/Boards` value.
+- It includes `SIGNBOARD_MCP_READ_ONLY=false` and `SIGNBOARD_DESKTOP_USER_DATA_DIR`, so MCP automatically reads and refreshes desktop trusted board roots from `trusted-board-roots.json`. When no desktop trusted roots exist yet, it includes a starter `SIGNBOARD_MCP_ALLOWED_ROOTS` `Documents/Boards` value.
 
 ## Optional agent skill file
 
@@ -170,6 +170,8 @@ Import tools also take absolute external source paths, and those paths must reso
 - `card.frontmatter.due`: optional card due date (`YYYY-MM-DD`) when present
 - `taskStartDates`: sorted unique ISO start/scheduled dates found in task lines (`YYYY-MM-DD`)
 - `taskDueDates`: sorted unique ISO due dates found in task lines (`YYYY-MM-DD`)
+- `openTaskStartDates`: sorted unique ISO start/scheduled dates from incomplete (`- [ ]`) task lines only
+- `openTaskDueDates`: sorted unique ISO due dates from incomplete (`- [ ]`) task lines only
 
 Task parsing rules:
 
@@ -218,7 +220,7 @@ If neither `SIGNBOARD_MCP_ALLOWED_ROOTS` nor desktop trusted board roots are ava
 
 ## Example client configuration
 
-The generated JSON uses this structure. This macOS example is illustrative; copy fresh values from your own installation and adapt the outer format to your MCP client.
+The generated JSON uses the standard `mcpServers` structure (used by Claude Desktop and similar clients). This macOS example is illustrative; copy fresh values from your own installation and adapt the outer format to your MCP client.
 
 ```json
 {
@@ -229,12 +231,50 @@ The generated JSON uses this structure. This macOS example is illustrative; copy
       "env": {
         "ELECTRON_RUN_AS_NODE": "1",
         "SIGNBOARD_MCP_READ_ONLY": "false",
-        "SIGNBOARD_MCP_ALLOWED_ROOTS": "/Users/you/Documents/Boards",
         "SIGNBOARD_DESKTOP_USER_DATA_DIR": "/Users/you/Library/Application Support/Signboard"
       }
     }
   }
 }
+```
+
+### OpenCode (`~/.config/opencode/opencode.json`)
+
+OpenCode V2 nests servers under `mcp.servers`, combines `command` and `args` into one array, and uses `environment` instead of `env`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "signboard": {
+        "type": "local",
+        "command": [
+          "/Applications/Signboard.app/Contents/MacOS/Signboard",
+          "/Applications/Signboard.app/Contents/Resources/app.asar/bin/signboard-mcp.js"
+        ],
+        "environment": {
+          "ELECTRON_RUN_AS_NODE": "1",
+          "SIGNBOARD_MCP_READ_ONLY": "false",
+          "SIGNBOARD_DESKTOP_USER_DATA_DIR": "/Users/you/Library/Application Support/Signboard"
+        },
+        "protocol": "legacy"
+      }
+    }
+  }
+}
+```
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.signboard]
+command = "/Applications/Signboard.app/Contents/MacOS/Signboard"
+args = ["/Applications/Signboard.app/Contents/Resources/app.asar/bin/signboard-mcp.js"]
+
+[mcp_servers.signboard.env]
+ELECTRON_RUN_AS_NODE = "1"
+SIGNBOARD_MCP_READ_ONLY = "false"
+SIGNBOARD_DESKTOP_USER_DATA_DIR = "/Users/you/Library/Application Support/Signboard"
 ```
 
 ## Paths and writes
@@ -261,8 +301,11 @@ The generated JSON uses this structure. This macOS example is illustrative; copy
 - The process communicates over stdio (MCP JSON-RPC framing).
 - The stdio parser accepts both header-framed MCP and newline-delimited JSON-RPC payloads.
 - `signboard_list_board_views` reports the board-scoped Kanban and Table views; dated Calendar/This Week/Day/Agenda planning is handled by the desktop Planner overlay.
+- `signboard_update_card` waits for a CLI edit holding the same card lock, then reads the latest contents before applying changes. Dry runs leave the file unlocked.
 - Card reads/writes use Signboard's existing frontmatter logic (`lib/cardFrontmatter.js`), including optional `start` and `due` fields.
-- `signboard_create_card` and `signboard_update_card` normalize literal `\n` / `\N` escape sequences in body input into real line breaks.
+- `signboard_list_boards` checks direct children of allowed roots even at `maxDepth: 0`. The default depth of two also finds boards such as `Groups/Clients/Launch`.
+- `signboard_list_lists` and `signboard_list_cards` omit hidden entries. Use the returned names for explicit reorders.
+- `signboard_create_card` and `signboard_update_card` accept literal `\n`, `\N`, `\r` and `\r\n` alongside real line breaks. They preserve Windows drive and UNC paths. Quote paths containing spaces to make their boundaries clear.
 - `signboard_update_card` can replace a Markdown heading section (`replaceSection` + `body`), insert text after a heading (`insertAfterHeading` + `insertText`), append a note under `## Notes` (`addNote`), and clear/add/remove labels without replacing the full body.
 - `dryRun: true` on card create/update/duplicate returns the planned card payload without writing a file.
 - Board settings use Signboard's existing settings logic (`lib/boardLabels.js`).

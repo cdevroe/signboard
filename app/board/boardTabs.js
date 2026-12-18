@@ -10,7 +10,7 @@ function normalizeBoardPath(dir) {
         return '';
     }
 
-    const normalizedDir = dir.replace(/\\/g, '/').trim();
+    const normalizedDir = dir.replace(/\\/g, '/').trim().replace(/^([a-z]):\//, (_, drive) => `${drive.toUpperCase()}:/`);
     if (!normalizedDir) {
         return '';
     }

@@ -244,3 +244,11 @@ Linux CI installs only the required Xvfb/Openbox dependencies, with bounded netw
 Editor archive actions share one pending promise through final modal cleanup. Other modal transitions wait for it; archive cleanup bypasses its own wait. Preserve failure cleanup, duplicate-request handling, and the delayed-archive Electron regression.
 
 App settings save responses reconcile against the submitted snapshot: preserve newer renderer edits while accepting server-generated values for unchanged fields. Keep the deferred-save regression in `test:app-settings` and Smart Actions Electron coverage aligned.
+
+## 1.7.9 speed and reliability coverage
+
+- `scripts/test-speed-reliability.js` (`npm run test:speed-reliability`) — focused regressions for dot-entry exclusion, BOM/parse-error protection, `fileTransaction` stale `.reap` recovery, Linux zero-birthtime fallback, `insertCardFileAtTop` unchanged-entry skipping, `.DS_Store` archive cleanup & `--as` validation, duplication whitespace/lock filtering, CLI card-ID fast lookup & boolean flags, MCP split-chunk framing/EOF drain/Windows path body preservation, Obsidian Kanban settings stripping, UTF-8 ICS line folding, async Arch Pacman installation, and Linux direct-`exec` CLI shims.
+- `lib/yamlFrontmatter.js` matches the first closing fence for cards, board settings, list ordering, and directory renames. See `test:frontmatter` and `test:board-labels`.
+- `test:speed-reliability` covers missing sources, invalid combined edits and rollback after save failures. `test:archive` checks failed restores and `test:mcp` checks that updates acquire the card lock.
+- `lib/cardOrdering.js` exports `listCardFiles` and `isCardFileEntry` for CLI and MCP inventory. `test:automation-parity` checks sidecars and rename counts across both interfaces. `test:cli-install` covers linked profiles and wrappers. `test:speed-reliability` checks discovery depth and overlap, user `.tmp` files and mixed MCP line breaks.
+- `app/modals/toggleEditCardModal.js` configures OverType inline code escaping at load time. `static/styles.css` controls emphasis in edit mode. The Electron editor regressions cover typing, safe display and reopening saved notes.

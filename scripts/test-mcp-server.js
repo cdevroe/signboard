@@ -27,6 +27,20 @@ function assertHeadlessMcpLaunchConfig() {
   if (server.args.includes('--mcp-server')) {
     throw new Error(`MCP config still launches the desktop lifecycle: ${JSON.stringify(config)}`);
   }
+
+  const dynamicConfig = buildMcpConfigTemplate({
+    executablePath: '/Applications/Signboard.app/Contents/MacOS/Signboard',
+    appPath: '/Applications/Signboard.app/Contents/Resources/app.asar',
+    allowedRoots: '',
+    desktopUserDataDir: '/Users/example/Library/Application Support/Signboard',
+  });
+  const dynamicEnv = dynamicConfig.mcpServers?.signboard?.env || {};
+  if (Object.prototype.hasOwnProperty.call(dynamicEnv, 'SIGNBOARD_MCP_ALLOWED_ROOTS')) {
+    throw new Error(`MCP config should omit empty SIGNBOARD_MCP_ALLOWED_ROOTS when desktopUserDataDir is set: ${JSON.stringify(dynamicConfig)}`);
+  }
+  if (dynamicEnv.SIGNBOARD_DESKTOP_USER_DATA_DIR !== path.resolve('/Users/example/Library/Application Support/Signboard')) {
+    throw new Error(`MCP config missing desktopUserDataDir: ${JSON.stringify(dynamicConfig)}`);
+  }
 }
 
 async function assertMcpEntrypointIsPackaged() {
@@ -371,6 +385,9 @@ async function runForTransport(transportMode, fixture) {
   if (initializeResponse.error) {
     throw new Error(`Initialize failed (${transportMode}): ${JSON.stringify(initializeResponse.error)}`);
   }
+  if (typeof initializeResponse.result?.instructions !== 'string' || !initializeResponse.result.instructions.includes('signboard_list_boards')) {
+    throw new Error(`Initialize missing MCP instructions (${transportMode}): ${JSON.stringify(initializeResponse.result)}`);
+  }
 
   send({
     jsonrpc: '2.0',
@@ -429,6 +446,42 @@ async function runForTransport(transportMode, fixture) {
   for (const toolName of requiredToolNames) {
     if (!toolNames.has(toolName)) {
       throw new Error(`Missing MCP tool (${transportMode}): ${toolName}`);
+    }
+  }
+
+  const readOnlyToolNames = new Set([
+    'signboard_get_config',
+    'signboard_list_boards',
+    'signboard_list_board_views',
+    'signboard_resolve_board_by_name',
+    'signboard_list_lists',
+    'signboard_list_cards',
+    'signboard_read_card',
+    'signboard_list_archive_entries',
+    'signboard_read_archive_entry',
+    'signboard_read_board_settings',
+    'signboard_search_cards',
+  ]);
+  const destructiveToolNames = new Set([
+    'signboard_archive_card',
+    'signboard_archive_list',
+  ]);
+
+  for (const tool of tools) {
+    const annotations = tool && tool.annotations;
+    if (!annotations || typeof annotations !== 'object') {
+      throw new Error(`Tool missing annotations (${transportMode}): ${tool && tool.name}`);
+    }
+    const expectedReadOnly = readOnlyToolNames.has(tool.name);
+    if (annotations.readOnlyHint !== expectedReadOnly) {
+      throw new Error(`Unexpected readOnlyHint for ${tool.name} (${transportMode}): ${JSON.stringify(annotations)}`);
+    }
+    const expectedDestructive = destructiveToolNames.has(tool.name);
+    if (annotations.destructiveHint !== expectedDestructive) {
+      throw new Error(`Unexpected destructiveHint for ${tool.name} (${transportMode}): ${JSON.stringify(annotations)}`);
+    }
+    if (annotations.openWorldHint !== false) {
+      throw new Error(`Expected openWorldHint=false for ${tool.name} (${transportMode}): ${JSON.stringify(annotations)}`);
     }
   }
 
@@ -1093,6 +1146,10 @@ async function runForTransport(transportMode, fixture) {
     throw new Error(`read_card taskDueDates mismatch (${transportMode}): ${JSON.stringify(readCardOutput)}`);
   }
 
+  // A real update must take the same lock as CLI edits. A stale lock
+  // remains untouched if MCP bypasses the transaction.
+  const updateLock = path.join(fixture.boardRoot, fixture.leadsList, fixture.templateCardFile + '.sb-lock');
+  await fs.writeFile(updateLock, '99999999', { flag: 'wx' });
   send({
     jsonrpc: '2.0',
     id: 13,
@@ -1104,7 +1161,7 @@ async function runForTransport(transportMode, fixture) {
         listName: fixture.leadsList,
         cardFile: fixture.templateCardFile,
         start: '2026-03-17',
-        body: 'Customer details go here.\\n- [x ] (start: 2026-03-18) Initial outreach\\n- [x ] (start: 2026-03-19) (due: 2026-03-20) Send proposal\\n- [ X] Confirm timeline\\n',
+        body: 'Customer details go here.\\N- [x ] (start: 2026-03-18) Initial outreach\n- [x ] (start: 2026-03-19) (due: 2026-03-20) Send proposal\\n- [ X] Confirm timeline\\n',
       },
     },
   });
@@ -1114,6 +1171,12 @@ async function runForTransport(transportMode, fixture) {
     throw new Error(`update_card failed (${transportMode}): ${JSON.stringify(updateCardResponse.error)}`);
   }
 
+  if (await fs.stat(updateLock).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  })) {
+    throw new Error('MCP card update bypassed the card transaction.');
+  }
   const updateCardOutput = updateCardResponse.result?.structuredContent || {};
   assertCardTimestamps(updateCardOutput.card, `update_card (${transportMode})`);
   if (updateCardOutput.card?.frontmatter?.start !== '2026-03-17') {
@@ -1167,12 +1230,161 @@ async function runForTransport(transportMode, fixture) {
     throw new Error(`create_card taskStartDates mismatch (${transportMode}): ${JSON.stringify(createCardOutput)}`);
   }
   const expectedDueDates = ['2026-03-21', '2026-03-22'];
-  if (
-    !Array.isArray(createCardOutput.taskDueDates) ||
-    createCardOutput.taskDueDates.length !== expectedDueDates.length ||
-    expectedDueDates.some((dateValue) => !createCardOutput.taskDueDates.includes(dateValue))
-  ) {
+  if (!Array.isArray(createCardOutput.taskDueDates) || createCardOutput.taskDueDates.length !== expectedDueDates.length || expectedDueDates.some((dateValue) => !createCardOutput.taskDueDates.includes(dateValue))) {
     throw new Error(`create_card taskDueDates mismatch (${transportMode}): ${JSON.stringify(createCardOutput)}`);
+  }
+  if (!Array.isArray(createCardOutput.openTaskStartDates) || createCardOutput.openTaskStartDates.length !== 0) {
+    throw new Error(`create_card openTaskStartDates should exclude completed tasks (${transportMode}): ${JSON.stringify(createCardOutput)}`);
+  }
+  if (!Array.isArray(createCardOutput.openTaskDueDates) || createCardOutput.openTaskDueDates.length !== 0) {
+    throw new Error(`create_card openTaskDueDates should exclude completed tasks (${transportMode}): ${JSON.stringify(createCardOutput)}`);
+  }
+
+  // Verify label name resolution and unknown label rejection on card writes.
+  send({
+    jsonrpc: '2.0',
+    id: 141,
+    method: 'tools/call',
+    params: {
+      name: 'signboard_create_card',
+      arguments: {
+        boardRoot: fixture.boardRoot,
+        listName: fixture.leadsList,
+        title: 'Label resolution preview',
+        labels: ['Label 1'],
+        dryRun: true,
+      },
+    },
+  });
+  const labelResolveResponse = await waitForResponse(141);
+  if (labelResolveResponse.error || labelResolveResponse.result?.isError) {
+    throw new Error(`create_card label name resolution failed (${transportMode}): ${JSON.stringify(labelResolveResponse)}`);
+  }
+  const resolvedLabels = labelResolveResponse.result?.structuredContent?.card?.frontmatter?.labels || [];
+  if (resolvedLabels.length !== 1 || resolvedLabels[0] !== 'label-1') {
+    throw new Error(`create_card did not resolve "Label 1" to "label-1" (${transportMode}): ${JSON.stringify(resolvedLabels)}`);
+  }
+
+  send({
+    jsonrpc: '2.0',
+    id: 142,
+    method: 'tools/call',
+    params: {
+      name: 'signboard_create_card',
+      arguments: {
+        boardRoot: fixture.boardRoot,
+        listName: fixture.leadsList,
+        title: 'Unknown label rejection',
+        labels: ['does-not-exist'],
+        dryRun: true,
+      },
+    },
+  });
+  const unknownLabelResponse = await waitForResponse(142);
+  const unknownLabelError = String(unknownLabelResponse.result?.structuredContent?.error || '');
+  if (!unknownLabelResponse.result?.isError || !unknownLabelError.includes('Unknown label "does-not-exist"') || !unknownLabelError.includes('label-1')) {
+    throw new Error(`create_card should reject unknown labels with valid label hint (${transportMode}): ${JSON.stringify(unknownLabelResponse)}`);
+  }
+
+  // Verify create_list rejects dot-prefixed hidden names and XXX-Archive.
+  send({
+    jsonrpc: '2.0',
+    id: 143,
+    method: 'tools/call',
+    params: {
+      name: 'signboard_create_list',
+      arguments: {
+        boardRoot: fixture.boardRoot,
+        listName: '.hidden-list',
+      },
+    },
+  });
+  const hiddenListResponse = await waitForResponse(143);
+  if (!hiddenListResponse.result?.isError) {
+    throw new Error(`create_list should reject dot-prefixed list names (${transportMode}): ${JSON.stringify(hiddenListResponse)}`);
+  }
+
+  send({
+    jsonrpc: '2.0',
+    id: 144,
+    method: 'tools/call',
+    params: {
+      name: 'signboard_create_list',
+      arguments: {
+        boardRoot: fixture.boardRoot,
+        listName: 'XXX-Archive',
+      },
+    },
+  });
+  const archiveCreateListResponse = await waitForResponse(144);
+  if (!archiveCreateListResponse.result?.isError) {
+    throw new Error(`create_list should reject XXX-Archive (${transportMode}): ${JSON.stringify(archiveCreateListResponse)}`);
+  }
+
+  // Verify list_lists returns lists metadata and missing-list errors list available names.
+  send({
+    jsonrpc: '2.0',
+    id: 145,
+    method: 'tools/call',
+    params: {
+      name: 'signboard_list_lists',
+      arguments: {
+        boardRoot: fixture.boardRoot,
+      },
+    },
+  });
+  const richListsResponse = await waitForResponse(145);
+  const richLists = richListsResponse.result?.structuredContent?.lists || [];
+  const leadsMeta = richLists.find((entry) => entry && entry.listName === fixture.leadsList);
+  if (!leadsMeta || leadsMeta.displayName !== 'Leads' || typeof leadsMeta.cardCount !== 'number' || leadsMeta.cardCount < 1 || leadsMeta.isArchive !== false) {
+    throw new Error(`list_lists missing expected lists metadata (${transportMode}): ${JSON.stringify(richLists)}`);
+  }
+
+  send({
+    jsonrpc: '2.0',
+    id: 146,
+    method: 'tools/call',
+    params: {
+      name: 'signboard_list_cards',
+      arguments: {
+        boardRoot: fixture.boardRoot,
+        listName: 'Leads',
+      },
+    },
+  });
+  const missingListResponse = await waitForResponse(146);
+  const missingListError = String(missingListResponse.result?.structuredContent?.error || '');
+  if (!missingListResponse.result?.isError || !missingListError.includes('Available lists:') || !missingListError.includes(fixture.leadsList)) {
+    throw new Error(`Missing-list error should include available list directory names (${transportMode}): ${JSON.stringify(missingListResponse)}`);
+  }
+
+  // Verify >8 KB responses stay valid JSON in content[0].text without mid-JSON truncation.
+  const largeBody = `Large payload check.\n${'x'.repeat(10000)}`;
+  send({
+    jsonrpc: '2.0',
+    id: 147,
+    method: 'tools/call',
+    params: {
+      name: 'signboard_create_card',
+      arguments: {
+        boardRoot: fixture.boardRoot,
+        listName: fixture.leadsList,
+        title: 'Large payload test',
+        body: largeBody,
+        dryRun: true,
+      },
+    },
+  });
+  const largePayloadResponse = await waitForResponse(147);
+  const largePayloadText = largePayloadResponse.result?.content?.[0]?.text || '';
+  let parsedLargeText = null;
+  try {
+    parsedLargeText = JSON.parse(largePayloadText);
+  } catch (parseError) {
+    throw new Error(`Large tool response text was truncated or invalid JSON (${transportMode}): ${parseError.message}`);
+  }
+  if (!parsedLargeText || parsedLargeText.card?.body !== largeBody) {
+    throw new Error(`Large tool response text did not match full payload (${transportMode}).`);
   }
 
   send({
@@ -1351,10 +1563,11 @@ async function runRequiresAllowedRootsSmoke() {
 async function runTrustedRootsSmoke() {
   const fixture = await createFixtureBoard();
   const desktopUserDataDir = path.join(fixture.cleanupRoot, 'desktop-user-data');
+  const missingTrustedRoot = path.join(fixture.cleanupRoot, 'Deleted Board');
   await fs.mkdir(desktopUserDataDir, { recursive: true });
   await fs.writeFile(
     path.join(desktopUserDataDir, 'trusted-board-roots.json'),
-    JSON.stringify([fixture.boardRoot]),
+    JSON.stringify([fixture.boardRoot, missingTrustedRoot]),
     'utf8',
   );
   await fs.writeFile(
@@ -1499,6 +1712,33 @@ async function runTrustedRootsSmoke() {
       : null;
     if (!openBoard || !openBoard.isOpen || !openBoard.isActive || !openBoard.isTrusted) {
       throw new Error(`Trusted/open board metadata missing from list_boards: ${JSON.stringify(listBoardsOutput)}`);
+    }
+    const missingBoard = Array.isArray(listBoardsOutput.boards)
+      ? listBoardsOutput.boards.find((board) => board.boardRoot === path.resolve(missingTrustedRoot))
+      : null;
+    if (!missingBoard || missingBoard.exists !== false) {
+      throw new Error(`Default list_boards should still include missing trusted root for compatibility: ${JSON.stringify(listBoardsOutput)}`);
+    }
+
+    send({
+      jsonrpc: '2.0',
+      id: 26,
+      method: 'tools/call',
+      params: {
+        name: 'signboard_list_boards',
+        arguments: {
+          onlyExisting: true,
+        },
+      },
+    });
+    const existingOnlyResponse = await waitForResponse(26);
+    const existingOnlyOutput = existingOnlyResponse.result?.structuredContent || {};
+    if (
+      !Array.isArray(existingOnlyOutput.boards) ||
+      existingOnlyOutput.boards.some((board) => !board || board.exists !== true) ||
+      existingOnlyOutput.boardCount !== existingOnlyOutput.boards.length
+    ) {
+      throw new Error(`list_boards onlyExisting=true did not filter missing boards: ${JSON.stringify(existingOnlyOutput)}`);
     }
 
     send({

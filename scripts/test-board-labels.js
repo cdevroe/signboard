@@ -34,6 +34,11 @@ async function run() {
     assert.deepStrictEqual(defaults.obsidianBase, { managedHash: '', updatedAt: '' });
 
     const settingsPath = path.join(boardPath, 'board-settings.md');
+    const emptyHeaderBoard = path.join(tmpDir, 'empty-header');
+    await fs.mkdir(emptyHeaderBoard);
+    await fs.writeFile(path.join(emptyHeaderBoard, 'board-settings.md'), '---\n---\ncolorScheme: body text\n---\n');
+    assert.strictEqual((await readBoardSettings(emptyHeaderBoard, { ensureFile: false })).colorScheme, '');
+
     const writtenRaw = await fs.readFile(settingsPath, 'utf8');
     assert(writtenRaw.includes('labels:'), 'board-settings.md should contain labels');
     assert(!writtenRaw.includes('notifications:'), 'board-settings.md should not contain app notification settings');
