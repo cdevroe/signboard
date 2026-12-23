@@ -133,6 +133,7 @@ Signboard includes a built-in MCP server so agents can interact with local board
 - Dedicated instructions: [MCP_README.md](./MCP_README.md)
 - To copy config: `Help` -> `Copy MCP Config`
 - MCP uses `signboard_list_boards` plus both explicit allowed roots and Signboard's desktop trusted/open board state for board lookup.
+- If a card stays locked after an edit, see [card lock recovery](./docs/using-signboard.md#if-a-card-stays-locked).
 - Optional agent skill: `skills/signboard-mcp/SKILL.md`
 
 ## 💻 CLI

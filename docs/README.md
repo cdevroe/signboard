@@ -12,6 +12,7 @@ Signboard 1.7.9 reduces repeated work when loading boards and checking due dates
 | Work from a terminal or write scripts | [Signboard CLI](./signboard-cli.md) |
 | Connect an AI agent and give it structured board tools | [MCP Server](../MCP_README.md) |
 | Inspect card metadata, back up boards, or restore a copy | [File format and backups](./file-format.md) |
+| Retry an edit when a card stays locked | [Card lock recovery](./using-signboard.md#if-a-card-stays-locked) |
 
 For installation and platform downloads, see the [main README](../readme.md#installation).
 

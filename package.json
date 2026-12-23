@@ -1,7 +1,7 @@
 {
   "name": "signboard",
   "productName": "Signboard",
-  "version": "1.7.9",
+  "version": "1.7.10",
   "description": "A fast, local-first Kanban board for Markdown files.",
   "homepage": "https://github.com/cdevroe/signboard",
   "repository": {
@@ -113,6 +113,7 @@
     "test:list-actions": "node scripts/test-list-actions.js",
     "test:editor-paths": "node scripts/test-editor-paths.js",
     "test:board-refresh": "node scripts/test-board-refresh.js",
+    "test:filesystem-reliability": "node scripts/test-filesystem-reliability.js",
     "test:speed-reliability": "node scripts/test-speed-reliability.js"
   },
   "devDependencies": {

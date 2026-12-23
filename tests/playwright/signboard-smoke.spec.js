@@ -2772,6 +2772,7 @@ test('filters the board switcher to currently open boards', async ({ electronApp
   const { page } = await prepareOpenBoardsPage(electronApp, boardRoot, ['Roadmap Board', 'Roadmap Archive', 'Ideas Board']);
 
   await page.keyboard.press(getShortcut('K'));
+  await expect(page.locator('#boardSwitcherInput')).toBeFocused();
   await page.keyboard.type('road');
 
   await expect(page.locator('.board-switcher-option')).toHaveCount(2);

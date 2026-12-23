@@ -15,7 +15,7 @@ const path = require('path');
 const { renameManagedDirectory } = require('./lib/directoryRename');
 const { atomicWriteFile } = require('./lib/atomicFile');
 const { mapFileReads } = require('./lib/fileReadQueue');
-const { withFileTransaction } = require('./lib/fileTransaction');
+const { withBoardMutation, withCardTransaction } = require('./lib/fileTransaction');
 const { pathToFileURL } = require('url');
 const cardFrontmatter = require('./lib/cardFrontmatter');
 const { readCardWithTimestamps } = require('./lib/cardTimestamps');
@@ -1289,7 +1289,7 @@ async function writeDroppedLinkedObjectsToCard(event, cardPath, droppedPaths) {
   await cardFrontmatter.writeCard(filePath, {
     frontmatter: nextFrontmatter,
     body: currentCard.body,
-  });
+  }, { boardRoot: resolveTrustedBoardRootForPath(event.sender, filePath), requireExisting: true });
   await autoSyncManagedObsidianBaseForCardPath(event.sender, filePath);
 
   return {
@@ -1311,7 +1311,7 @@ async function writeLinkedObjectToCard(event, cardPath, input) {
   await cardFrontmatter.writeCard(filePath, {
     frontmatter: nextFrontmatter,
     body: currentCard.body,
-  });
+  }, { boardRoot: resolveTrustedBoardRootForPath(event.sender, filePath), requireExisting: true });
   await autoSyncManagedObsidianBaseForCardPath(event.sender, filePath);
 
   return {
@@ -1569,7 +1569,7 @@ async function recreateLinkedObsidianNoteFromRenderer(event, boardRootInput, car
   await cardFrontmatter.writeCard(filePath, {
     frontmatter: nextFrontmatter,
     body: card.body,
-  });
+  }, { boardRoot: resolveTrustedBoardRootForPath(event.sender, filePath), requireExisting: true });
   await autoSyncManagedObsidianBaseForBoard(boardRoot);
 
   return {
@@ -1632,7 +1632,7 @@ async function relinkObsidianNoteFromRenderer(event, boardRootInput, cardPathInp
   await cardFrontmatter.writeCard(filePath, {
     frontmatter: nextFrontmatter,
     body: currentCard.body,
-  });
+  }, { boardRoot: resolveTrustedBoardRootForPath(event.sender, filePath), requireExisting: true });
   await autoSyncManagedObsidianBaseForBoard(boardRoot);
 
   return {
@@ -4632,7 +4632,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
       await cardFrontmatter.writeCard(filePath, {
         ...card,
         frontmatter: normalizeCardFrontmatterForBoardPath(event.sender, filePath, card.frontmatter),
-      });
+      }, { boardRoot: requireActiveBoardRootForSender(event.sender), requireExisting: args[2]?.create !== true });
       invalidateExternalPublishedCalendarCache();
       return { ok: true };
     }
@@ -4640,7 +4640,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
     case 'updateFrontmatter': {
       const filePath = requireWritablePath(event.sender, args[0], { allowTrusted: true });
       const partial = args[1] && typeof args[1] === 'object' && !Array.isArray(args[1]) ? args[1] : {};
-      const updated = await withFileTransaction(filePath, async () => {
+      const updated = await withCardTransaction(filePath, async () => {
         const currentCard = await cardFrontmatter.readCard(filePath);
         const nextFrontmatter = normalizeCardFrontmatterForBoardPath(event.sender, filePath, {
           ...currentCard.frontmatter,
@@ -4651,7 +4651,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
           body: currentCard.body,
         });
         return cardFrontmatter.normalizeFrontmatter(nextFrontmatter);
-      });
+      }, { boardRoot: resolveTrustedBoardRootForPath(event.sender, filePath) });
       invalidateExternalPublishedCalendarCache();
       return updated;
     }
@@ -4716,9 +4716,8 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         title: title || 'Untitled',
       }));
 
-      await cardFrontmatter.writeCard(filePath, {
-        frontmatter,
-        body,
+      await cardFrontmatter.writeCard(filePath, { frontmatter, body }, {
+        boardRoot: resolveTrustedBoardRootForPath(event.sender, filePath),
       });
 
       return { ok: true };
@@ -4775,7 +4774,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
       await cardFrontmatter.writeCard(filePath, {
         frontmatter: nextFrontmatter,
         body: card.body,
-      });
+      }, { boardRoot: resolveTrustedBoardRootForPath(event.sender, filePath), requireExisting: true });
       await autoSyncManagedObsidianBaseForBoard(boardRoot);
 
       return {
@@ -4843,19 +4842,21 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         }
       }
 
-      const reorderedCards = await reorderCardFilesInList(targetListPath, orderedCardPaths);
+      return withBoardMutation(boardRoot, async () => {
+        const reorderedCards = await reorderCardFilesInList(targetListPath, orderedCardPaths);
 
-      for (const cardEntry of reorderedCards) {
-        const sourceListPath = path.dirname(cardEntry.sourcePath);
-        if (sourceListPath !== targetListPath) {
-          await recordCardListMove(boardRoot, cardEntry.cardPath, sourceListPath, targetListPath);
+        for (const cardEntry of reorderedCards) {
+          const sourceListPath = path.dirname(cardEntry.sourcePath);
+          if (sourceListPath !== targetListPath) {
+            await recordCardListMove(boardRoot, cardEntry.cardPath, sourceListPath, targetListPath);
+          }
         }
-      }
 
-      return {
-        ok: true,
-        cards: reorderedCards,
-      };
+        return {
+          ok: true,
+          cards: reorderedCards,
+        };
+      });
     }
 
     case 'orderCardsByDueDate': {
@@ -4966,7 +4967,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
         if (movingBoardRoot || operation === 'moveList') {
           await renameManagedDirectory(activeBoardRoot, sourcePath, destinationPath);
         } else {
-          await fsPromises.rename(sourcePath, destinationPath);
+          await withBoardMutation(activeBoardRoot, () => fsPromises.rename(sourcePath, destinationPath));
         }
       } catch (error) {
         if (movingBoardRoot) {
@@ -4992,7 +4993,7 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
 
     case 'deleteList': {
       const listPath = requireWritablePath(event.sender, args[0]);
-      await fsPromises.rmdir(listPath);
+      await withBoardMutation(requireActiveBoardRootForSender(event.sender), () => fsPromises.rmdir(listPath));
       return { ok: true };
     }
 

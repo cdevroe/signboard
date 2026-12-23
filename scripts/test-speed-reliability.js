@@ -120,6 +120,113 @@ async function testFileTransactionStaleReapRecovery(tempRoot) {
   assert.equal(ran, true);
 }
 
+async function testNestedFileTransactions(tempRoot) {
+  const target = path.join(tempRoot, 'nested.md');
+  const lock = target + '.sb-lock';
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const first = withFileTransaction(target, async () => {
+    entered.resolve();
+    await withFileTransaction(target, () => fs.access(lock), { timeoutMs: 100 });
+    await cardFrontmatter.writeCard(target, { body: 'Nested write' });
+    await fs.access(lock);
+    await release.promise;
+  });
+  await entered.promise;
+  try {
+    await assert.rejects(withFileTransaction(target, async () => {}, { timeoutMs: 50 }), /Another Signboard process/);
+  } finally {
+    release.resolve();
+    await first;
+  }
+  await withFileTransaction(target, async () => {
+    assert.equal((await cardFrontmatter.readCard(target)).body, 'Nested write');
+  });
+}
+
+async function testFileTransactionRelease(tempRoot) {
+  const target = path.join(tempRoot, 'release.md');
+  const lock = target + '.sb-lock';
+  const reap = lock + '.reap';
+  const unlink = fs.unlink;
+  const warn = console.warn;
+  const warnings = [];
+  const busy = (code) => Object.assign(new Error('simulated sharing violation'), { code });
+  try {
+    // One successful save followed by another in the same long-lived process.
+    const failures = ['EPERM', 'EACCES', 'EBUSY'];
+    fs.unlink = async (file) => {
+      if (file === lock && failures.length) throw busy(failures.shift());
+      return unlink(file);
+    };
+    await withFileTransaction(target, () => fs.writeFile(target, 'first'));
+    await assert.rejects(fs.stat(lock), { code: 'ENOENT' });
+    assert.equal(await withFileTransaction(target, () => fs.readFile(target, 'utf8')), 'first');
+
+    // A competing call must release its reaper without stealing the live lock.
+    let blocked = true;
+    fs.unlink = async (file) => {
+      if (file === reap && blocked) {
+        blocked = false;
+        throw busy('EBUSY');
+      }
+      return unlink(file);
+    };
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const first = withFileTransaction(target, async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    await entered.promise;
+    try {
+      await assert.rejects(withFileTransaction(target, () => assert.fail('overlapping write'),
+        { timeoutMs: 0 }), /Another Signboard process/);
+      assert.equal(blocked, false);
+      assert.equal(await fs.readFile(lock, 'utf8'), String(process.pid));
+      await assert.rejects(fs.stat(reap), { code: 'ENOENT' });
+    } finally {
+      release.resolve();
+      await first;
+    }
+
+    // A longer outage must not pin the lock to this PID or change the action result.
+    console.warn = (message) => warnings.push(message);
+    fs.unlink = async (file) => {
+      if (file === lock) throw busy('EBUSY');
+      return unlink(file);
+    };
+    assert.equal(await withFileTransaction(target, () => 'committed'), 'committed');
+    assert.equal(warnings.length, 1);
+    assert.equal(await fs.readFile(lock, 'utf8'), '');
+    fs.unlink = unlink;
+    const expired = new Date(Date.now() - 60000);
+    await fs.utimes(lock, expired, expired);
+    await withFileTransaction(target, () => fs.writeFile(target, 'recovered'), { timeoutMs: 1000 });
+    await assert.rejects(fs.stat(lock), { code: 'ENOENT' });
+
+    // A sync client may replace the entry between attempts. Even a replacement
+    // with the same PID belongs to someone else.
+    let replaced = false;
+    fs.unlink = async (file) => {
+      if (file === lock && !replaced) {
+        await fs.rename(file, file + '.old');
+        await fs.writeFile(file, String(process.pid), { flag: 'wx' });
+        replaced = true;
+        throw busy('EPERM');
+      }
+      return unlink(file);
+    };
+    const failure = new Error('action failed');
+    await assert.rejects(withFileTransaction(target, () => { throw failure; }), (error) => error === failure);
+    assert.equal(replaced, true);
+    assert.equal(await fs.readFile(lock, 'utf8'), String(process.pid));
+  } finally {
+    fs.unlink = unlink;
+    console.warn = warn;
+  }
+}
+
 async function testLinuxZeroBirthtimeFallback() {
   const result = resolveCardTimestamps({}, {
     birthtime: new Date(0),
@@ -485,6 +592,8 @@ async function main() {
     await testDotEntriesExcludedFromSnapshotAndListReorder(tempRoot);
     await testSettingsAndFrontmatterBomAndCorruptionProtection(tempRoot);
     await testFileTransactionStaleReapRecovery(tempRoot);
+    await testNestedFileTransactions(tempRoot);
+    await testFileTransactionRelease(tempRoot);
     await testLinuxZeroBirthtimeFallback();
     await testInsertCardAtTopSkipsUnchangedExistingCards(tempRoot);
     await testFailedMovesPreserveBothLists(tempRoot);
