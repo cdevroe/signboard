@@ -557,3 +557,5 @@ See [CLI/MCP board operations](./automation.md) for the full parity matrix, sett
 When a list move leaves `.signboard-list-order.json` behind, wait 30 seconds and retry. If all folders match the completed move or the original order and workflow settings agree, Signboard saves the record as `.signboard-list-order.recovered-<id>.json` and continues. If recovery remains blocked, back up the entire board including hidden files and contact support. Keep the original folder names and recovery file intact.
 
 List and board rename commands support capitalization-only changes on case-insensitive filesystems, while still rejecting a distinct existing destination.
+
+If a command reports that another process is saving the card, [check for a pending write](./using-signboard.md#if-a-card-stays-locked) before repeating the command.

@@ -34,6 +34,12 @@ Boards can live inside an Obsidian vault. Use a normal folder such as `Vault/Sig
 
 Because the board is just files and folders, you can back it up, sync it, inspect it in your editor, and use it from the CLI or MCP server.
 
+### If a card stays locked
+
+Signboard retries cleanup when another program temporarily blocks removal of a lock file. If the next edit says another process is saving the card, wait 30 seconds, check the current card and retry only the missing change. Leave `.sb-lock` and `.sb-lock.reap` files in place while a writer may be active.
+
+For locks left by an older version, let pending saves finish and restart the process that made the edit. If an AI client made the edit, restart its Signboard MCP server connection. Closing the desktop app alone may leave that server running.
+
 ## Create or Open a Board
 
 When Signboard opens without a board selected, click `Create your first board` and choose an empty directory.
