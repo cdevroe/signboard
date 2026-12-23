@@ -120,7 +120,7 @@ contextBridge.exposeInMainWorld('board', {
   readCard: async (filePath) => invokeBoard('readCard', filePath),
   listArchiveEntries: async () => invokeBoard('listArchiveEntries'),
   readArchiveEntry: async (entryPath) => invokeBoard('readArchiveEntry', entryPath),
-  writeCard: async (filePath, card) => invokeBoard('writeCard', filePath, card),
+  writeCard: async (filePath, card, options) => invokeBoard('writeCard', filePath, card, options),
   updateFrontmatter: async (filePath, partialFrontmatter) =>
     invokeBoard('updateFrontmatter', filePath, partialFrontmatter),
   normalizeFrontmatter: async (frontmatter) => invokeBoard('normalizeFrontmatter', frontmatter),

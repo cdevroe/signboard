@@ -36,6 +36,8 @@ Because the board is just files and folders, you can back it up, sync it, inspec
 
 ### If a card stays locked
 
+Signboard coordinates card saves with moves, reordering and list renames on the same board. If the card moved before your edit saved, find it at its new location and check the contents before editing again. After restoring a card, the old archive folder may remain if another program keeps it busy. The restored card is safe to use.
+
 Signboard retries cleanup when another program temporarily blocks removal of a lock file. If the next edit says another process is saving the card, wait 30 seconds, check the current card and retry only the missing change. Leave `.sb-lock` and `.sb-lock.reap` files in place while a writer may be active.
 
 For locks left by an older version, let pending saves finish and restart the process that made the edit. If an AI client made the edit, restart its Signboard MCP server connection. Closing the desktop app alone may leave that server running.

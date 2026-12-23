@@ -113,6 +113,7 @@
     "test:list-actions": "node scripts/test-list-actions.js",
     "test:editor-paths": "node scripts/test-editor-paths.js",
     "test:board-refresh": "node scripts/test-board-refresh.js",
+    "test:filesystem-reliability": "node scripts/test-filesystem-reliability.js",
     "test:speed-reliability": "node scripts/test-speed-reliability.js"
   },
   "devDependencies": {

@@ -32,6 +32,7 @@ jobs:
       - name: Storage and CLI regressions
         run: |
           npm run test:maintenance
+          npm run test:filesystem-reliability
           npm run test:cli
           npm run test:mcp
           npm run test:automation-parity
@@ -93,6 +94,8 @@ jobs:
         run: npm run test:editor-paths
       - name: Board refresh regressions
         run: npm run test:board-refresh
+      - name: Concurrent writes and filesystem recovery
+        run: npm run test:filesystem-reliability
       - name: Full native Windows Electron regressions
         env:
           # Explicit opt-in applies only to this disposable hosted Windows desktop.

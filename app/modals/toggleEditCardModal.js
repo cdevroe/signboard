@@ -5479,7 +5479,7 @@ async function handleClickDuplicateCard( e ) {
     await window.board.writeCard(newCardPath, {
         frontmatter: copiedFrontmatter,
         body: card.body,
-    });
+    }, { create: true });
 
     await closeAllModals(createCloseAllModalsRequest(), {
         rerender: true,

@@ -303,6 +303,7 @@ SIGNBOARD_DESKTOP_USER_DATA_DIR = "/Users/you/Library/Application Support/Signbo
 - `signboard_list_board_views` reports the board-scoped Kanban and Table views; dated Calendar/This Week/Day/Agenda planning is handled by the desktop Planner overlay.
 - `signboard_update_card` waits for a CLI edit holding the same card lock, then reads the latest contents before applying changes. Dry runs leave the file unlocked.
 - If the next edit reports a busy card, wait 30 seconds and read the card again before retrying. A successful move or archive may already have changed its path. See [card lock recovery](./docs/using-signboard.md#if-a-card-stays-locked) for older server processes.
+- A successful `signboard_restore_archived_card` result with `removedEmptyArchiveList: false` still means the card was restored. Use `restoredCardPath` for the next edit.
 - Card reads/writes use Signboard's existing frontmatter logic (`lib/cardFrontmatter.js`), including optional `start` and `due` fields.
 - `signboard_list_boards` checks direct children of allowed roots even at `maxDepth: 0`. The default depth of two also finds boards such as `Groups/Clients/Launch`.
 - `signboard_list_lists` and `signboard_list_cards` omit hidden entries. Use the returned names for explicit reorders.

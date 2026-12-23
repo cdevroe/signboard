@@ -120,6 +120,30 @@ async function testFileTransactionStaleReapRecovery(tempRoot) {
   assert.equal(ran, true);
 }
 
+async function testNestedFileTransactions(tempRoot) {
+  const target = path.join(tempRoot, 'nested.md');
+  const lock = target + '.sb-lock';
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const first = withFileTransaction(target, async () => {
+    entered.resolve();
+    await withFileTransaction(target, () => fs.access(lock), { timeoutMs: 100 });
+    await cardFrontmatter.writeCard(target, { body: 'Nested write' });
+    await fs.access(lock);
+    await release.promise;
+  });
+  await entered.promise;
+  try {
+    await assert.rejects(withFileTransaction(target, async () => {}, { timeoutMs: 50 }), /Another Signboard process/);
+  } finally {
+    release.resolve();
+    await first;
+  }
+  await withFileTransaction(target, async () => {
+    assert.equal((await cardFrontmatter.readCard(target)).body, 'Nested write');
+  });
+}
+
 async function testFileTransactionRelease(tempRoot) {
   const target = path.join(tempRoot, 'release.md');
   const lock = target + '.sb-lock';
@@ -148,13 +172,23 @@ async function testFileTransactionRelease(tempRoot) {
       }
       return unlink(file);
     };
-    await withFileTransaction(target, async () => {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const first = withFileTransaction(target, async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    await entered.promise;
+    try {
       await assert.rejects(withFileTransaction(target, () => assert.fail('overlapping write'),
         { timeoutMs: 0 }), /Another Signboard process/);
       assert.equal(blocked, false);
       assert.equal(await fs.readFile(lock, 'utf8'), String(process.pid));
       await assert.rejects(fs.stat(reap), { code: 'ENOENT' });
-    });
+    } finally {
+      release.resolve();
+      await first;
+    }
 
     // A longer outage must not pin the lock to this PID or change the action result.
     console.warn = (message) => warnings.push(message);
@@ -558,6 +592,7 @@ async function main() {
     await testDotEntriesExcludedFromSnapshotAndListReorder(tempRoot);
     await testSettingsAndFrontmatterBomAndCorruptionProtection(tempRoot);
     await testFileTransactionStaleReapRecovery(tempRoot);
+    await testNestedFileTransactions(tempRoot);
     await testFileTransactionRelease(tempRoot);
     await testLinuxZeroBirthtimeFallback();
     await testInsertCardAtTopSkipsUnchangedExistingCards(tempRoot);

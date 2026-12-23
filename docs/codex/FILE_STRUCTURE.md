@@ -248,6 +248,7 @@ App settings save responses reconcile against the submitted snapshot: preserve n
 ## 1.7.9 speed and reliability coverage
 
 - `lib/fileTransaction.js` handles exclusive writes and recovery. `test:speed-reliability` simulates sharing violations, replacement locks, contention and recovery after persistent cleanup failures.
+- `scripts/test-filesystem-reliability.js` covers saves overlapping card and list moves, multiple processes, stale paths, replacement locks, interrupted writes and archive cleanup.
 
 - `scripts/test-speed-reliability.js` (`npm run test:speed-reliability`) — focused regressions for dot-entry exclusion, BOM/parse-error protection, `fileTransaction` stale `.reap` recovery, Linux zero-birthtime fallback, `insertCardFileAtTop` unchanged-entry skipping, `.DS_Store` archive cleanup & `--as` validation, duplication whitespace/lock filtering, CLI card-ID fast lookup & boolean flags, MCP split-chunk framing/EOF drain/Windows path body preservation, Obsidian Kanban settings stripping, UTF-8 ICS line folding, async Arch Pacman installation, and Linux direct-`exec` CLI shims.
 - `lib/yamlFrontmatter.js` matches the first closing fence for cards, board settings, list ordering, and directory renames. See `test:frontmatter` and `test:board-labels`.
