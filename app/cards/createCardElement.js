@@ -628,6 +628,8 @@ async function createCardElement(cardPath, options = {}) {
       : false;
     updateFilterVisibility();
   };
+  cardEl.signboardRevision = String(card.revision || '');
+  cardEl.updateSignboardFilter = updateFilterVisibility;
   cardEl.setAttribute('role', 'listitem');
 
   const cardFrame = document.createElement('div');
@@ -833,6 +835,7 @@ async function createCardElement(cardPath, options = {}) {
     startDateValue = String(nextStartDateValue || '').trim();
     const nextStartDate = startDateValue.length > 0 ? startDateValue : null;
 
+    cardEl.signboardRevision = '';
     card.frontmatter.start = nextStartDate;
     await window.board.updateFrontmatter(cardPath, { start: nextStartDate });
     await renderCardDateDisplay();
@@ -848,6 +851,7 @@ async function createCardElement(cardPath, options = {}) {
     dueDateValue = String(nextDueDateValue || '').trim();
     const nextDueDate = dueDateValue.length > 0 ? dueDateValue : null;
 
+    cardEl.signboardRevision = '';
     card.frontmatter.due = nextDueDate;
     await window.board.updateFrontmatter(cardPath, { due: nextDueDate });
     await renderCardDateDisplay();
@@ -864,6 +868,7 @@ async function createCardElement(cardPath, options = {}) {
       ? nextLabelIds.map((labelId) => String(labelId))
       : [];
 
+    cardEl.signboardRevision = '';
     card.frontmatter.labels = selectedLabelIds;
     await window.board.updateFrontmatter(cardPath, { labels: selectedLabelIds });
     renderCardLabels();
@@ -917,7 +922,7 @@ async function createCardElement(cardPath, options = {}) {
   cardFrame.appendChild(body);
 
   function updateFilterVisibility() {
-    const matchesLabelFilter = cardMatchesBoardLabelFilter(
+    const matchesLabelFilter = !isBoardLabelFilterActive() || cardMatchesBoardLabelFilter(
       selectedLabelIds,
       getAllCardFilterDates(),
       getActiveCardFilterDates(),
