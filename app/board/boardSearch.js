@@ -99,6 +99,26 @@ function getBoardSearchResultButtons() {
     .filter(isBoardSearchResultElementVisible);
 }
 
+// Off-screen cards have an estimated height until they are drawn. Each scroll
+// can bring in cards that then change size, so keep aligning for a few frames.
+function scrollBoardSearchResultIntoView(button, framesLeft = 10) {
+  if (typeof button.scrollIntoView !== 'function') {
+    return;
+  }
+
+  button.scrollIntoView({
+    block: 'nearest',
+    inline: 'nearest',
+  });
+  if (framesLeft > 0) {
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === button) {
+        scrollBoardSearchResultIntoView(button, framesLeft - 1);
+      }
+    });
+  }
+}
+
 function focusBoardSearchResultButton(button) {
   if (!(button instanceof HTMLButtonElement)) {
     return false;
@@ -110,13 +130,7 @@ function focusBoardSearchResultButton(button) {
     button.focus();
   }
 
-  if (typeof button.scrollIntoView === 'function') {
-    button.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-    });
-  }
-
+  scrollBoardSearchResultIntoView(button);
   return true;
 }
 
