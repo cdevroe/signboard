@@ -84,6 +84,85 @@ async function waitUntilUnchanged(page) {
   await page.evaluate(() => renderBoard());
 }
 
+test('a redraw keeps unchanged card elements and rebuilds the edited one', async ({ page, boardRoot }) => {
+  await waitUntilUnchanged(page);
+  await page.evaluate(() => {
+    document.querySelectorAll('.card').forEach((card) => { card.markedBeforeRedraw = true; });
+  });
+  await fs.writeFile(path.join(boardRoot, cardFile(0, 3)), cardText(0, 3).replace('Card 0-3', 'Edited'));
+  await fs.rm(path.join(boardRoot, cardFile(0, 5)));
+  await expect(page.locator('.list').first().locator('.card').nth(3)).toContainText('Edited');
+  await expect(page.locator('.list').first().locator('.card')).toHaveCount(CARDS_PER_LIST - 1);
+  const rebuilt = await page.evaluate(() => (
+    [...document.querySelectorAll('.card')].filter((card) => !card.markedBeforeRedraw).map((card) => card.querySelector('.card-title-button').textContent)
+  ));
+  expect(rebuilt).toEqual(['Edited']);
+
+  // Cards that are no longer on screen must not stay in memory.
+  await page.evaluate(() => { setActiveBoardView('table', { render: false }); return renderBoard(); });
+  expect(await page.evaluate(() => getBoardRenderState().renderedBoard)).toBe(null);
+});
+
+for (const start of ['before', 'during']) {
+  test(`a redraw that starts ${start} a drop never reuses the cards the drop updates`, async ({ app, page, boardRoot }) => {
+    // Equal file names in both lists: the moved card takes the path its neighbour had.
+    for (const [list, listName] of LISTS.entries()) {
+      await fs.rename(path.join(boardRoot, cardFile(list, 0)), path.join(boardRoot, listName, '000-task.md'));
+    }
+    await waitUntilUnchanged(page);
+    await app.evaluate(({ ipcMain }, delayed) => {
+      const handle = ipcMain._invokeHandlers.get('board-call');
+      ipcMain.removeHandler('board-call');
+      ipcMain.handle('board-call', async (event, payload) => {
+        const result = await handle(event, payload);
+        if (payload.op === delayed) await new Promise((resolve) => setTimeout(resolve, 800));
+        return result;
+      });
+    }, start === 'before' ? 'readBoardSnapshot' : 'reorderCardsInList');
+    const reused = await page.evaluate(async (redrawFirst) => {
+      const [from, to] = document.querySelectorAll('.list > .cards');
+      const before = new Set(document.querySelectorAll('.card'));
+      const item = from.firstElementChild;
+      const drop = () => {
+        to.prepend(item);
+        return getBoardRenderState().activeSortables[1].options.onEnd({ item, from, to });
+      };
+      const first = redrawFirst ? renderBoard() : drop();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await Promise.all([first, redrawFirst ? drop() : renderBoard()]);
+      return [...document.querySelectorAll('.card')].filter((card) => before.has(card)).length;
+    }, start === 'before');
+    expect(reused).toBe(0);
+
+    // The file watcher may start one more redraw, which replaces this one.
+    await page.evaluate(() => renderBoard());
+    await expect(async () => {
+      const cards = await page.evaluate(() => Promise.all(
+        [...document.querySelectorAll('.list > .cards')[1].children].slice(0, 3).map(async (card) => [
+          card.querySelector('.card-title-button').textContent,
+          (await window.board.readCard(card.dataset.path)).frontmatter.title,
+        ]),
+      ));
+      expect(cards).toEqual(['Card 0-0', 'Card 1-0', 'Card 1-1'].map((title) => [title, title]));
+    }).toPass({ timeout: 10000 });
+  });
+}
+
+test('a redraw drops leftover drag styling and keeps lists with nearly equal names apart', async ({ page, boardRoot }) => {
+  await waitUntilUnchanged(page);
+  await page.evaluate(() => {
+    document.querySelector('.card').classList.add('card-sortable--chosen'); // As an interrupted drag leaves it.
+    return renderBoard();
+  });
+  await expect(page.locator('.card-sortable--chosen')).toHaveCount(0);
+
+  test.skip(process.platform === 'win32', 'Windows folder names cannot end in a space.');
+  await fs.mkdir(path.join(boardRoot, '002-Later-stock'));
+  await fs.mkdir(path.join(boardRoot, '002-Later-stock '));
+  await page.evaluate(async () => { await renderBoard(); await renderBoard(); });
+  await expect(page.locator('.list')).toHaveCount(LISTS.length + 2);
+});
+
 test('search and keyboard navigation reach cards that start off screen', async ({ page }) => {
   await page.locator('#boardSearchInput').fill('0-19');
   await page.locator('#boardSearchInput').press('ArrowUp');

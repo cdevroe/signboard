@@ -22,6 +22,7 @@ function getBoardRenderState() {
     window.__boardRenderState = {
       requestId: 0,
       activeSortables: [],
+      renderedBoard: null,
     };
   }
 
@@ -56,6 +57,42 @@ function storeBoardSortables(sortables) {
 
 function isCurrentBoardRenderRequest(requestId) {
   return getBoardRenderState().requestId === requestId;
+}
+
+// Everything outside a card's own file that changes how the card looks.
+function getBoardContentKey() {
+  return JSON.stringify([
+    getBoardLabels(),
+    getBoardWorkflowSettings(),
+    getBoardThemeMode(),
+    formatLocalIsoDate(new Date()),
+  ]);
+}
+
+// The board on screen keeps its list elements, so a redraw only builds the cards
+// that changed. Other boards are not kept: their elements take a lot of memory.
+async function buildBoardLists(boardRoot, listsWithCards) {
+  const contentKey = getBoardContentKey();
+  const previous = getBoardRenderState().renderedBoard;
+  const canReuse = previous && previous.boardRoot === boardRoot && previous.contentKey === contentKey;
+  const reusable = new Map(canReuse
+    ? previous.lists.map((list) => [list.listEl.dataset.path, list])
+    : []);
+  const lists = await Promise.all(listsWithCards.map(async ({ listName, listPath, cards }) => {
+    const existing = reusable.get(listPath);
+    reusable.delete(listPath); // Folders that differ only by a trailing space share this path.
+    return existing
+      ? { ...existing, commitCards: await existing.prepareCards(cards) }
+      : createListElement(listName, listPath, cards, { deferSortableInit: true });
+  }));
+  // A card was dropped meanwhile. Build again without the cards it may touch.
+  return canReuse && !getBoardRenderState().renderedBoard
+    ? buildBoardLists(boardRoot, listsWithCards)
+    : { boardRoot, contentKey, lists };
+}
+
+function forgetRenderedBoard() {
+  getBoardRenderState().renderedBoard = null;
 }
 
 function syncBoardViewLayout(boardEl, activeBoardView) {
@@ -188,6 +225,7 @@ function renderMissingBoardAlert(boardPath) {
   }
 
   destroyBoardSortables();
+  forgetRenderedBoard();
   syncBoardViewLayout(boardEl, '');
 
   setBoardChromeState(false);
@@ -316,6 +354,7 @@ function renderBoardEmptyState() {
   }
 
   destroyBoardSortables();
+  forgetRenderedBoard();
   syncBoardViewLayout(boardEl, '');
   boardEl.replaceChildren(createEmptyBoardCallToAction());
 }
@@ -398,6 +437,7 @@ async function renderBoard() {
       renderBoardTabs();
       syncBoardViewLayout(boardEl, activeBoardView);
       destroyBoardSortables();
+      forgetRenderedBoard();
       boardEl.replaceChildren(tableBuild.root);
       if (typeof playPendingWorkspaceBoardTransition === 'function') {
         playPendingWorkspaceBoardTransition();
@@ -410,31 +450,16 @@ async function renderBoard() {
       return;
     }
 
-    const listBuilds = await Promise.all(
-      listsWithCards.map(({ listName, listPath, cards }) => createListElement(listName, listPath, cards, {
-        deferSortableInit: true,
-      }))
-    );
+    const rendered = await buildBoardLists(boardRoot, listsWithCards);
 
     if (!isCurrentBoardRenderRequest(requestId)) {
       return;
     }
 
-    const stagingEl = document.createElement('div');
-    const nextSortables = [];
-
-    for (const listBuild of listBuilds) {
-      const listEl = listBuild && listBuild.listEl
-        ? listBuild.listEl
-        : listBuild;
-      if (!listEl) {
-        continue;
-      }
-
-      stagingEl.appendChild(listEl);
-      if (listBuild && typeof listBuild.initializeSortable === 'function') {
-        nextSortables.push(listBuild.initializeSortable);
-      }
+    renderState.renderedBoard = rendered;
+    const listBuilds = rendered.lists;
+    for (const { commitCards } of listBuilds) {
+      if (commitCards) commitCards();
     }
 
     if (boardNameEl) {
@@ -443,14 +468,18 @@ async function renderBoard() {
     renderBoardTabs();
     syncBoardViewLayout(boardEl, activeBoardView);
     destroyBoardSortables();
-    boardEl.replaceChildren(...Array.from(stagingEl.childNodes));
+    const listElements = listBuilds.map(({ listEl }) => listEl);
+    if (listElements.length !== boardEl.childNodes.length
+      || listElements.some((listEl, index) => listEl !== boardEl.childNodes[index])) {
+      boardEl.replaceChildren(...listElements);
+    }
     if (typeof playPendingWorkspaceBoardTransition === 'function') {
       playPendingWorkspaceBoardTransition();
     }
 
     const activeSortables = [];
     if (typeof Sortable === 'function') {
-      for (const initializeSortable of nextSortables) {
+      for (const { initializeSortable } of listBuilds) {
         const sortable = initializeSortable();
         if (sortable) {
           activeSortables.push(sortable);
