@@ -53,10 +53,34 @@ const test = base.extend({
   },
 });
 
+// Cards written moments ago are read again on every redraw. Get past that.
+async function waitUntilUnchanged(page) {
+  await page.waitForTimeout(2600);
+  await page.evaluate(() => renderBoard());
+}
+
 test('search and keyboard navigation reach cards that start off screen', async ({ page }) => {
   await page.locator('#boardSearchInput').fill('0-19');
   await page.locator('#boardSearchInput').press('ArrowUp');
   await expect(page.locator('.card-title-button:focus')).toHaveText('Card 0-199');
   await expect(page.locator('.card-title-button:focus')).toBeInViewport();
   await expect(page.locator('.card:not(.card-filtered-out)')).toHaveCount(11); // 19 and 190-199
+});
+
+test('a date change that could not be saved is gone after a redraw', async ({ page, boardRoot }) => {
+  test.skip(process.platform === 'win32', 'Uses a read-only folder.');
+  const dates = page.locator('.list').first().getByRole('button', { name: /^Due .*Change dates/ });
+  await waitUntilUnchanged(page);
+  const listPath = path.join(boardRoot, LISTS[0]);
+  await fs.chmod(listPath, 0o555);
+  try {
+    await dates.first().click();
+    const failed = page.waitForEvent('pageerror');
+    await page.getByRole('button', { name: 'Clear due date' }).click();
+    await failed;
+    await page.evaluate(() => renderBoard());
+    await expect(dates).toHaveCount(CARDS_PER_LIST);
+  } finally {
+    await fs.chmod(listPath, 0o755);
+  }
 });

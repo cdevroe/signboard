@@ -178,3 +178,4 @@ App settings save responses reconcile against the submitted snapshot: preserve n
 ## Large boards
 
 - Off-screen Kanban and Planner cards skip style, layout and paint through `content-visibility` in `static/styles.css`, so their heights are estimates until drawn. Code that scrolls to a card must keep aligning for a few frames, as `scrollBoardSearchResultIntoView()` does. `tests/playwright/large-board.spec.js` covers a 400-card board.
+- `lib/boardSnapshot.js` keeps parsed cards while a file's device, inode, size, mtime and ctime are unchanged. A recently changed file is read again until those values have been seen unchanged for 2.5 seconds on the local clock, so a wrong file-server clock cannot hide an edit. Checks and reads share `lib/fileReadQueue.js`. Lists whose `revision` the renderer already holds return `unchanged: true`; a list with an unreadable card has no revision, so its warning stays. Keep `test:snapshot-reuse` aligned.
