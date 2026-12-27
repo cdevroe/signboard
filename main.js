@@ -26,7 +26,7 @@ const {
   reorderListDirectories,
   createListDirectory,
 } = require('./lib/cardOrdering');
-const { readBoardSnapshot } = require('./lib/boardSnapshot');
+const { forgetCachedCards, readBoardSnapshot } = require('./lib/boardSnapshot');
 const { prepareNewCardFrontmatter } = require('./lib/cardLifecycle');
 const {
   archiveCard,
@@ -358,6 +358,8 @@ function createBoardWatchState() {
     rootWatcher: null,
     listWatchers: new Map(),
     rescanTimeout: null,
+    areListsCovered: false,
+    hasFailedListWatcher: false,
     changeToken: 0,
     usingRecursiveRootWatch: false,
   };
@@ -474,6 +476,15 @@ function shouldIgnoreWatchedFilename(rawFilename) {
   return segments.some((segment) => segment.startsWith('.'));
 }
 
+function getDirectoryIdentity(directoryPath) {
+  try {
+    const stats = fs.statSync(directoryPath);
+    return `${stats.dev}:${stats.ino}:${stats.birthtimeMs}`;
+  } catch {
+    return '';
+  }
+}
+
 function attachDirectoryWatcher(directoryPath, onChange, options = {}) {
   const watchOptions = {
     persistent: false,
@@ -488,7 +499,7 @@ function attachDirectoryWatcher(directoryPath, onChange, options = {}) {
       if (options.filterNoise === true && shouldIgnoreWatchedFilename(filename)) {
         return;
       }
-      onChange();
+      onChange(filename);
     });
 
     watcher.on('error', () => {
@@ -544,14 +555,39 @@ async function refreshBoardListWatchers(watchState) {
       continue;
     }
 
-    const watcher = attachDirectoryWatcher(listPath, () => {
+    const identity = getDirectoryIdentity(listPath);
+    const watcher = attachDirectoryWatcher(listPath, (filename) => {
+      forgetCachedCards(filename);
       bumpBoardWatchToken(watchState);
-    }, { filterNoise: true });
+    }, {
+      filterNoise: true,
+      onError: () => {
+        watchState.hasFailedListWatcher = true;
+      },
+    });
 
     if (watcher) {
+      watcher.directoryIdentity = identity === getDirectoryIdentity(listPath) ? identity : '';
       watchState.listWatchers.set(listPath, watcher);
     }
   }
+
+  // Watchers follow a directory when it is renamed, so compare the directories
+  // themselves. A list replaced by a new one of the same name is not covered.
+  const watched = new Set([...watchState.listWatchers.values()].map((watcher) => watcher.directoryIdentity));
+  watched.delete('');
+  watchState.areListsCovered = !watchState.rescanTimeout && entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .every((entry) => watched.has(getDirectoryIdentity(path.join(expectedRoot, entry.name))));
+}
+
+// Parsed cards may be kept only while every change to them is sure to be reported.
+function isListFullyWatched(watchState, boardRoot, listName) {
+  return Boolean(watchState.rootWatcher)
+    && !shouldIgnoreWatchedFilename(listName)
+    && watchState.activeRoot === boardRoot
+    && (watchState.usingRecursiveRootWatch
+      || (watchState.areListsCovered && !watchState.hasFailedListWatcher));
 }
 
 function scheduleBoardWatchRescan(watchState) {
@@ -579,6 +615,9 @@ async function stopBoardWatchForState(watchState) {
   closeWatcher(watchState.rootWatcher);
   watchState.rootWatcher = null;
   watchState.activeRoot = '';
+  watchState.areListsCovered = false;
+  watchState.hasFailedListWatcher = false;
+  forgetCachedCards();
   watchState.changeToken = 0;
   watchState.usingRecursiveRootWatch = false;
   return { ok: true };
@@ -606,7 +645,10 @@ async function startBoardWatchForSender(sender, boardRoot) {
 
   watchState.activeRoot = normalizedRoot;
   const watchGeneration = watchState.generation || 0;
-  const onRootWatchChange = () => {
+  const onRootWatchChange = (filename) => {
+    // Without recursive watching this may be a list that was added, renamed or replaced.
+    watchState.areListsCovered = false;
+    forgetCachedCards(watchState.usingRecursiveRootWatch ? filename : '');
     bumpBoardWatchToken(watchState);
     scheduleBoardWatchRescan(watchState);
   };
@@ -4499,7 +4541,11 @@ ipcMain.handle('board-call', async (event, payload = {}) => {
       const options = args[1] && typeof args[1] === 'object' && !Array.isArray(args[1])
         ? args[1]
         : {};
-      return readBoardSnapshot(boardRoot, options);
+      const { watchState } = getSenderBoardAccessState(event.sender);
+      return readBoardSnapshot(boardRoot, {
+        ...options,
+        isFullyWatched: (listName) => isListFullyWatched(watchState, boardRoot, listName),
+      });
     }
 
     case 'startBoardWatch':

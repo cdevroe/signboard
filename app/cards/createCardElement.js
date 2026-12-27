@@ -578,7 +578,9 @@ async function createCardElement(cardPath, options = {}) {
       ? getBoardSnapshotCardData(options.card || options.cardRecord)
       : (options.card || options.cardRecord || null))
     : null;
-  const card = suppliedCard || await window.board.readCard(cardPath);
+  // Edits below must not reach the snapshot record, which later renders may reuse.
+  const sourceCard = suppliedCard || await window.board.readCard(cardPath);
+  const card = { ...sourceCard, frontmatter: { ...sourceCard.frontmatter } };
   const listDirectoryName = String(cardPath || '').replace(/\\/g, '/').split('/').slice(-2, -1)[0] || '';
   let isCompletedList = typeof isBoardListCompletedByWorkflow === 'function'
     ? isBoardListCompletedByWorkflow(listDirectoryName)
