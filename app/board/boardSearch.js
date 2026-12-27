@@ -151,12 +151,26 @@ function focusFirstBoardSearchResult() {
   return focusBoardSearchResultByIndex(0);
 }
 
-function focusLastBoardSearchResult() {
+async function loadAllBoardSearchResults() {
+  const tableBody = document.querySelector('#board .board-table tbody');
+  if (tableBody && typeof tableBody.loadAllRows === 'function') {
+    await tableBody.loadAllRows();
+  }
+}
+
+async function focusLastBoardSearchResult() {
+  await loadAllBoardSearchResults();
   return focusBoardSearchResultByIndex(getBoardSearchResultButtons().length - 1);
 }
 
-function moveBoardSearchResultFocus(offset) {
-  const resultButtons = getBoardSearchResultButtons();
+async function moveBoardSearchResultFocus(offset) {
+  let resultButtons = getBoardSearchResultButtons();
+  const targetIndex = resultButtons.indexOf(document.activeElement) + Number(offset || 0);
+  if (!resultButtons[targetIndex]) {
+    // Past the loaded rows. Load the rest before moving on or wrapping around.
+    await loadAllBoardSearchResults();
+    resultButtons = getBoardSearchResultButtons();
+  }
   if (resultButtons.length === 0) {
     if (typeof announceSignboardStatus === 'function') {
       announceSignboardStatus('No matching cards.');
@@ -210,7 +224,7 @@ async function handleBoardSearchInputKeydown(event) {
     await flushBoardSearchRender();
 
     if (event.key === 'ArrowUp') {
-      focusLastBoardSearchResult();
+      await focusLastBoardSearchResult();
       return;
     }
 
