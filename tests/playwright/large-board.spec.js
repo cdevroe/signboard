@@ -60,3 +60,48 @@ test('search and keyboard navigation reach cards that start off screen', async (
   await expect(page.locator('.card-title-button:focus')).toBeInViewport();
   await expect(page.locator('.card:not(.card-filtered-out)')).toHaveCount(11); // 19 and 190-199
 });
+
+test('Table loads rows while scrolling and still selects, sorts and navigates every card', async ({ page, boardRoot }) => {
+  await fs.writeFile(path.join(boardRoot, cardFile(1, 150)), cardText(1, 150).replace('Card 1-150', 'Aardvark'));
+  await page.evaluate(() => { setActiveBoardView('table', { render: false }); return renderBoard(); });
+  const rows = page.locator('.board-table-row');
+  await expect(page.locator('.board-table-summary')).toHaveText(`${CARDS_PER_LIST * 2} cards`);
+  expect(await rows.count()).toBeLessThan(CARDS_PER_LIST * 2);
+
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect.poll(() => rows.count()).toBeGreaterThan(100);
+  await expect(page.locator('.board-table')).toHaveAttribute('aria-rowcount', String(CARDS_PER_LIST * 2 + 1));
+  await expect(rows.nth(99)).toHaveAttribute('aria-rowindex', '101');
+
+  // Selecting redraws the table; the scroll position must survive.
+  const target = page.locator('.board-table-row', { hasText: 'Card 0-90' });
+  await target.locator('.board-table-select-checkbox').click();
+  await expect(target).toHaveClass(/is-selected/);
+  await expect(target).toBeInViewport();
+
+  await page.getByLabel('Select visible cards').click();
+  await expect(page.locator('.board-table-bulk-count')).toContainText(String(CARDS_PER_LIST * 2));
+
+  await page.locator('#boardSearchInput').press('ArrowUp');
+  await expect(page.locator('.board-table-card-title-button:focus')).toHaveText('Card 1-199');
+  await page.getByLabel('Sort table cards').selectOption('title-asc');
+  await expect(page.locator('.board-table-card-title-button').first()).toHaveText('Aardvark');
+});
+
+test('Table arrow keys cross the loaded rows without wrapping or loading everything', async ({ page }) => {
+  await page.evaluate(() => { setActiveBoardView('table', { render: false }); return renderBoard(); });
+  const pressOnRow = (index, key) => page.evaluate(async ([row, pressed]) => {
+    const titles = () => [...document.querySelectorAll('.board-table-card-title-button')];
+    const from = titles().at(row);
+    const start = titles().indexOf(from);
+    from.focus({ preventScroll: true });
+    from.dispatchEvent(new KeyboardEvent('keydown', { key: pressed, bubbles: true, cancelable: true }));
+    while (document.activeElement === from) await new Promise((resolve) => setTimeout(resolve, 10));
+    return { moved: titles().indexOf(document.activeElement) - start, rows: titles().length };
+  }, [index, key]);
+
+  const up = await pressOnRow(2, 'ArrowUp');
+  expect(up.moved).toBe(-1);
+  expect(up.rows).toBeLessThan(CARDS_PER_LIST * 2);
+  expect((await pressOnRow(-1, 'ArrowDown')).moved).toBe(1);
+});
