@@ -94,13 +94,13 @@ test('search and keyboard navigation reach cards that start off screen', async (
 
 test('Table loads rows while scrolling and still selects, sorts and navigates every card', async ({ page, boardRoot }) => {
   await fs.writeFile(path.join(boardRoot, cardFile(1, 150)), cardText(1, 150).replace('Card 1-150', 'Aardvark'));
+  await waitUntilUnchanged(page); // A late redraw would replace the rows and drop the focus.
   await page.evaluate(() => { setActiveBoardView('table', { render: false }); return renderBoard(); });
   const rows = page.locator('.board-table-row');
   await expect(page.locator('.board-table-summary')).toHaveText(`${CARDS_PER_LIST * 2} cards`);
   expect(await rows.count()).toBeLessThan(CARDS_PER_LIST * 2);
 
-  // The card written above can still cause a redraw that replaces the row.
-  await expect(() => rows.last().scrollIntoViewIfNeeded({ timeout: 1000 })).toPass();
+  await rows.last().scrollIntoViewIfNeeded();
   await expect.poll(() => rows.count()).toBeGreaterThan(100);
   await expect(page.locator('.board-table')).toHaveAttribute('aria-rowcount', String(CARDS_PER_LIST * 2 + 1));
   await expect(rows.nth(99)).toHaveAttribute('aria-rowindex', '101');
