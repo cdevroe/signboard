@@ -468,6 +468,8 @@ Imports copy data into Signboard and leave the original source files where they 
 
 Signboard checks for updates automatically. You can also choose `Check for Updates...` from the Signboard app menu on macOS or the Help menu on Windows and Linux. The native update dialog converts the GitHub release body from HTML or Markdown into readable plain text and omits the release's download-link section. Use `View changelog` to open the complete release page.
 
+On macOS, if the menu shows no prompt or a downloaded update never installs, check whether Claude Desktop or another MCP client starts Signboard with `--mcp-server`. [Switch the client to the headless server](../MCP_README.md#migrating-an-older-mac-setup) so it can access your boards without keeping the desktop app running.
+
 When reporting a problem, use **Copy Build Details** in About to include the release version, build ID, and source fingerprint. A warning about unreadable cards means the displayed board may be incomplete; check the reported files before treating missing cards as deleted.
 
 On Ubuntu, Signboard validates a downloaded `.deb` before requesting administrator access. On Arch Linux and Omarchy, it recognizes the downloaded `.pacman`, validates it with `pacman -Qp`, and installs it with `pkexec pacman -U`. Signboard never performs a database-only `pacman -Sy` refresh. If validation or installation fails, your installed copy remains unchanged and the package-specific error dialog offers `Open Downloads`.

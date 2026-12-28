@@ -131,6 +131,7 @@ Cards, list actions, and dialogs are keyboard-operable, with screen-reader statu
 Signboard includes a built-in MCP server so agents can interact with local boards.
 
 - Dedicated instructions: [MCP_README.md](./MCP_README.md)
+- If your Mac client still launches Signboard with `--mcp-server`, [update its configuration](./MCP_README.md#migrating-an-older-mac-setup) to prevent extra desktop instances from delaying app updates.
 - To copy config: `Help` -> `Copy MCP Config`
 - MCP uses `signboard_list_boards` plus both explicit allowed roots and Signboard's desktop trusted/open board state for board lookup.
 - If a card stays locked after an edit, see [card lock recovery](./docs/using-signboard.md#if-a-card-stays-locked).

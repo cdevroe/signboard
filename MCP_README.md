@@ -16,6 +16,27 @@ You do not need a source checkout, a web server, or a separate Node installation
 
 Try a read-only request first: “List my Signboard boards, then show the cards in Launch Plan without changing anything.” A write request might be: “Add a card titled Draft announcement to Launch Plan's To do list.”
 
+## Migrating an older Mac setup
+
+If your MCP client starts the Signboard app with `--mcp-server`, macOS can treat the server as another running copy of Signboard. A window opened by that server can show **Check for Updates** without displaying an update prompt. A downloaded update can also wait for those copies to quit.
+
+1. In the installed copy of Signboard, choose **Help > Copy MCP Config**.
+2. For Claude Desktop, edit `mcpServers.signboard` in `~/Library/Application Support/Claude/claude_desktop_config.json`. For other clients, follow the [client configuration examples](#example-client-configuration). Leave unrelated servers unchanged.
+3. Use the copied executable and the full path to `app.asar/bin/signboard-mcp.js`. Claude Desktop and Codex use separate `command` and `args` fields. OpenCode V2 puts both paths in its `command` array.
+4. In `env` (`environment` in OpenCode V2), set `ELECTRON_RUN_AS_NODE` to the string `"1"` and add the copied `SIGNBOARD_DESKTOP_USER_DATA_DIR`. Keep your existing `SIGNBOARD_MCP_READ_ONLY` and any explicit `SIGNBOARD_MCP_ALLOWED_ROOTS`. If you previously omitted the read-only setting, set it to `"true"` to keep the server read-only.
+5. Save your work and fully quit the affected clients and Signboard with **Command-Q**. If an update was pending, give it time to finish. Reopen Signboard from Applications and check **About Signboard**. If needed, choose **Check for Updates** again.
+6. Restart the client and ask it to call `signboard_get_config` and `signboard_list_boards` to verify access.
+
+### Why several Signboard processes can appear
+
+Each client or workspace can start a process for each configured server. For example, two workspaces with both an installed and a beta server can start four processes. The desktop app also runs its own helpers. To see which copies are running, use Terminal.
+
+```sh
+ps -ax -o pid,ppid,command | grep '[S]ignboard.app/Contents/MacOS/Signboard'
+```
+
+Look for `bin/signboard-mcp.js` in the command. A process still using `--mcp-server` points to an old session or another client that needs updating. If you finished testing a beta build, remove its extra server entry, keep the one pointing to your installed app, and reconnect the client. Check any configuration sync scripts if the entry returns.
+
 ## Agent workflow
 
 1. Read `signboard_get_config` for access mode and allowed roots.
@@ -288,7 +309,8 @@ SIGNBOARD_DESKTOP_USER_DATA_DIR = "/Users/you/Library/Application Support/Signbo
 
 | Symptom | What to check |
 | --- | --- |
-| The server fails to start or opens a desktop window | Copy a fresh configuration. Preserve the bundled entrypoint in `args` and `ELECTRON_RUN_AS_NODE=1`; verify the installed app still exists at `command`. |
+| The server fails to start or opens a desktop window | Verify the app path in `command`, the bundled entrypoint in `args`, and `ELECTRON_RUN_AS_NODE=1`. |
+| Check for Updates does nothing on macOS or an app update stalls | Check for clients using `--mcp-server` and [migrate the old configuration](#migrating-an-older-mac-setup). |
 | No boards appear | Open the intended board in Signboard or configure its absolute root, then reconnect MCP. Inspect `allowedRoots` in `signboard_get_config`. |
 | A path is outside allowed roots | Both boards and import sources need an allowed or desktop-trusted root. Board creation also needs its parent directory allowed. Symlinks do not bypass these checks. |
 | A write is disabled | Check `readOnly` in `signboard_get_config`. Actual writes require `SIGNBOARD_MCP_READ_ONLY=false` and a server reconnect; supported card previews can stay read-only. |
