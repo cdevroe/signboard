@@ -1374,17 +1374,34 @@ async function createBoardTableRow(entry, listOptions, visibleEntries) {
 }
 
 async function initializeBoardTableRowLoading(tbody, visibleCards, listOptions, loadedRowCount) {
+  let observer;
+  const onRowVisible = ([edge]) => {
+    if (edge.isIntersecting && tbody.isConnected && edge.target === tbody.lastElementChild) {
+      tbody.loadNextRows();
+    }
+  };
+
   let pending = Promise.resolve();
   const loadRows = (rowCount) => {
     pending = pending.then(async () => {
       const entries = visibleCards.slice(tbody.children.length, rowCount);
+      if (!entries.length) return;
       const rows = await Promise.all(
         entries.map((entry) => createBoardTableRow(entry, listOptions, visibleCards)),
       );
+      // Scrolling and keyboard navigation share the same end-of-batch marker.
+      observer?.disconnect();
       for (const row of rows) {
         // Screen readers count the header as row 1.
         row.setAttribute('aria-rowindex', String(tbody.children.length + 2));
         tbody.appendChild(row);
+      }
+      if (tbody.children.length < visibleCards.length) {
+        observer ??= new IntersectionObserver(onRowVisible, {
+          rootMargin: BOARD_TABLE_ROW_LOAD_MARGIN,
+          scrollMargin: BOARD_TABLE_ROW_LOAD_MARGIN,
+        });
+        observer.observe(tbody.lastElementChild);
       }
       if (typeof feather !== 'undefined' && feather && typeof feather.replace === 'function') {
         feather.replace();
@@ -1392,22 +1409,10 @@ async function initializeBoardTableRowLoading(tbody, visibleCards, listOptions, 
     });
     return pending;
   };
+  tbody.loadNextRows = () => loadRows(tbody.children.length + BOARD_TABLE_ROW_BATCH_SIZE);
   tbody.loadAllRows = () => loadRows(visibleCards.length);
 
   await loadRows(Math.max(BOARD_TABLE_ROW_BATCH_SIZE, loadedRowCount));
-  if (tbody.children.length === visibleCards.length) {
-    return;
-  }
-
-  const observer = new IntersectionObserver(async ([edge]) => {
-    if (!edge.isIntersecting) return;
-    observer.disconnect();
-    await loadRows(tbody.children.length + BOARD_TABLE_ROW_BATCH_SIZE);
-    if (tbody.isConnected && tbody.children.length < visibleCards.length) {
-      observer.observe(tbody.lastElementChild);
-    }
-  }, { rootMargin: BOARD_TABLE_ROW_LOAD_MARGIN, scrollMargin: BOARD_TABLE_ROW_LOAD_MARGIN });
-  observer.observe(tbody.lastElementChild);
 }
 
 function createBoardTableSummary(visibleCount, totalCount) {

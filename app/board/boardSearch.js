@@ -151,15 +151,14 @@ function focusFirstBoardSearchResult() {
   return focusBoardSearchResultByIndex(0);
 }
 
-async function loadAllBoardSearchResults() {
+async function loadBoardSearchRows({ all = false } = {}) {
   const tableBody = document.querySelector('#board .board-table tbody');
-  if (tableBody && typeof tableBody.loadAllRows === 'function') {
-    await tableBody.loadAllRows();
-  }
+  if (all) await tableBody?.loadAllRows?.();
+  else await tableBody?.loadNextRows?.();
 }
 
 async function focusLastBoardSearchResult() {
-  await loadAllBoardSearchResults();
+  await loadBoardSearchRows({ all: true });
   return focusBoardSearchResultByIndex(getBoardSearchResultButtons().length - 1);
 }
 
@@ -167,8 +166,8 @@ async function moveBoardSearchResultFocus(offset) {
   let resultButtons = getBoardSearchResultButtons();
   const targetIndex = resultButtons.indexOf(document.activeElement) + Number(offset || 0);
   if (!resultButtons[targetIndex]) {
-    // Past the loaded rows. Load the rest before moving on or wrapping around.
-    await loadAllBoardSearchResults();
+    // Only a backward wrap needs the final row. Moving forward needs one batch.
+    await loadBoardSearchRows({ all: targetIndex < 0 });
     resultButtons = getBoardSearchResultButtons();
   }
   if (resultButtons.length === 0) {

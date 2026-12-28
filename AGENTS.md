@@ -8,6 +8,8 @@ If you are an agent or tool that looks for `AGENTS.md`, use `CODEX.md` as the ca
 
 ## Minimum Rules
 
+- Keep Table scrolling and forward keyboard navigation on the same row loader. Preserve full-result selection, accessible row counts, and off-screen keyboard alignment in `tests/playwright/large-board.spec.js`.
+
 - Read [CODEX.md](./CODEX.md) first.
 - Read [docs/codex/PROJECT_CONTEXT.md](./docs/codex/PROJECT_CONTEXT.md) for architecture and behavior.
 - Read [docs/codex/FILE_STRUCTURE.md](./docs/codex/FILE_STRUCTURE.md) for the repository map.

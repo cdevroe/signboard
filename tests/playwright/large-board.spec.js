@@ -103,5 +103,18 @@ test('Table arrow keys cross the loaded rows without wrapping or loading everyth
   const up = await pressOnRow(2, 'ArrowUp');
   expect(up.moved).toBe(-1);
   expect(up.rows).toBeLessThan(CARDS_PER_LIST * 2);
-  expect((await pressOnRow(-1, 'ArrowDown')).moved).toBe(1);
+  const down = await pressOnRow(-1, 'ArrowDown');
+  expect(down.moved).toBe(1);
+  expect(down.rows).toBe(up.rows + 80);
+  expect(down.rows).toBeLessThan(CARDS_PER_LIST * 2);
+
+  // Move focus away to finish keyboard alignment before testing manual scrolling.
+  await page.locator('#boardSearchInput').focus();
+  const rows = page.locator('.board-table-row');
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect.poll(() => rows.count()).toBeGreaterThan(down.rows);
+  await page.locator('.board-table-card-title-button').first().press('ArrowUp');
+  await expect(page.locator('.board-table-card-title-button:focus')).toHaveText('Card 1-199');
+  await page.locator('.board-table-card-title-button:focus').press('ArrowDown');
+  await expect(page.locator('.board-table-card-title-button:focus')).toHaveText('Card 0-0');
 });

@@ -178,4 +178,4 @@ App settings save responses reconcile against the submitted snapshot: preserve n
 ## Large boards
 
 - Off-screen Kanban and Planner cards skip style, layout and paint through `content-visibility` in `static/styles.css`, so their heights are estimates until drawn. Code that scrolls to a card must keep aligning for a few frames, as `scrollBoardSearchResultIntoView()` does. `tests/playwright/large-board.spec.js` covers a 400-card board.
-- Table adds rows in batches of 80 while scrolling. Selection, sorting and the summary use the full card list; keyboard navigation past the loaded rows calls `loadAllRows()` first. `aria-rowcount` and `aria-rowindex` describe the full table.
+- Table scrolls and forward arrow keys share `loadNextRows()` and add up to 80 rows per batch. Reserve `loadAllRows()` for last-row jumps and backward wraparound. Keep selection, sorting, the summary, `aria-rowcount`, and `aria-rowindex` aligned with the full filtered result.

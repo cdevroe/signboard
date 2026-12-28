@@ -22,7 +22,7 @@ Signboard is over 1 year old now. Starting in Signboard 2.0.0 there will be Pro-
 - 🌙 Light, Dark, and Automatic modes
 - 🏷 Custom labels per board
 - 🗓 Start and Due dates for cards and task list items
-- 📋 Planner, Kanban, and Table views
+- 📋 Planner, Kanban, and [Table](./docs/using-signboard.md#table) views with keyboard navigation and incremental Table loading
 - 🗂 Planner views include Calendar, This Week, Day, and Agenda views for actionable dated work across open boards
 - 📆 Optional local External Published Calendar feed for calendar app subscriptions
 - 🔎 Live search

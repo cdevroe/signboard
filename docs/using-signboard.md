@@ -269,7 +269,9 @@ Use the bottom view dock to switch to Table. Click a card title or row to open t
 
 Table includes `Start`, `Due`, `Updated`, and `Created` columns plus list filtering and sorting. Filter to one list, all completed lists, or all lists. Sort by `Updated, oldest first` to find cards you have not touched in a while, or by `Created, oldest first` to find your oldest cards. Search and filters apply first, then the Table sort orders the visible cards.
 
-Use the row checkboxes to select visible cards for bulk actions. After selecting one card, hold `Shift` while checking another row to select the range between them. The header checkbox selects the currently visible rows only. Bulk actions can archive selected cards, move them to another list, add or remove labels, set or clear start dates, and set or clear due dates.
+Table loads more rows as you scroll or move through card titles with the arrow keys. Press `End` on a title to jump to the last matching card.
+
+Use the row checkboxes to select cards for bulk actions. Hold `Shift` while checking another row to select a range. **The header checkbox selects every card matching the current search and filters**, including rows you haven't scrolled to yet. Check the selected count before archiving cards, moving them to another list, changing labels, or setting or clearing dates.
 
 ### Dated Views
 

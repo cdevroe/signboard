@@ -176,12 +176,14 @@ Files: `index.html`, `app/signboard.js` (generated), source modules in `app/**`,
 - `app/board/renderBoard.js`:
   - Reads list metadata and renders the active board view.
   - Renders Kanban columns by default.
+  - Kanban and Planner use estimated sizes for off-screen cards. Keyboard focus realigns the destination as nearby cards acquire their actual heights. Repeated Feather icons are cloned from parsed templates.
   - Renders the board-scoped Table view for dense card scanning and bulk management.
   - Enables list drag-and-drop reorder in Kanban.
   - Uses the batched `readBoardSnapshot` IPC path through `app/board/boardSnapshot.js` so normal rendering gets lists and parsed cards with one main-process operation; heavier fields such as timestamps, task item detail, and board settings are requested only by the views that need them.
   - Loads board label definitions and temporary filter state before rendering cards.
 - `app/board/tableView.js`:
   - Renders active-board cards in board/list order as a dense table.
+  - Loads rows in batches of 80 on scroll or forward keyboard navigation. Each batch moves the observer to the new last row. Last-row jumps and backward wraparound load the remaining rows. Counts, sorting and selection use the entire filtered result.
   - Shows `Start`, `Due`, `Updated`, `Created`, and linked-object count columns plus compact list-filter and sort controls.
   - Supports visible-row checkbox selection, shift-range selection after a row checkbox is selected, and bulk actions for archive, move-to-list, add/remove labels, set/clear start dates, and set/clear due dates.
   - Reuses board search, label filters, Today/Overdue/next-range date filters, task progress badges, linked-object counts, and completed-list workflow handling.
