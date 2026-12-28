@@ -99,6 +99,26 @@ function getBoardSearchResultButtons() {
     .filter(isBoardSearchResultElementVisible);
 }
 
+// Off-screen cards have an estimated height until they are drawn. Each scroll
+// can bring in cards that then change size, so keep aligning for a few frames.
+function scrollBoardSearchResultIntoView(button, framesLeft = 10) {
+  if (typeof button.scrollIntoView !== 'function') {
+    return;
+  }
+
+  button.scrollIntoView({
+    block: 'nearest',
+    inline: 'nearest',
+  });
+  if (framesLeft > 0) {
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === button) {
+        scrollBoardSearchResultIntoView(button, framesLeft - 1);
+      }
+    });
+  }
+}
+
 function focusBoardSearchResultButton(button) {
   if (!(button instanceof HTMLButtonElement)) {
     return false;
@@ -110,13 +130,7 @@ function focusBoardSearchResultButton(button) {
     button.focus();
   }
 
-  if (typeof button.scrollIntoView === 'function') {
-    button.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-    });
-  }
-
+  scrollBoardSearchResultIntoView(button);
   return true;
 }
 
@@ -137,12 +151,25 @@ function focusFirstBoardSearchResult() {
   return focusBoardSearchResultByIndex(0);
 }
 
-function focusLastBoardSearchResult() {
+async function loadBoardSearchRows({ all = false } = {}) {
+  const tableBody = document.querySelector('#board .board-table tbody');
+  if (all) await tableBody?.loadAllRows?.();
+  else await tableBody?.loadNextRows?.();
+}
+
+async function focusLastBoardSearchResult() {
+  await loadBoardSearchRows({ all: true });
   return focusBoardSearchResultByIndex(getBoardSearchResultButtons().length - 1);
 }
 
-function moveBoardSearchResultFocus(offset) {
-  const resultButtons = getBoardSearchResultButtons();
+async function moveBoardSearchResultFocus(offset) {
+  let resultButtons = getBoardSearchResultButtons();
+  const targetIndex = resultButtons.indexOf(document.activeElement) + Number(offset || 0);
+  if (!resultButtons[targetIndex]) {
+    // Only a backward wrap needs the final row. Moving forward needs one batch.
+    await loadBoardSearchRows({ all: targetIndex < 0 });
+    resultButtons = getBoardSearchResultButtons();
+  }
   if (resultButtons.length === 0) {
     if (typeof announceSignboardStatus === 'function') {
       announceSignboardStatus('No matching cards.');
@@ -196,7 +223,7 @@ async function handleBoardSearchInputKeydown(event) {
     await flushBoardSearchRender();
 
     if (event.key === 'ArrowUp') {
-      focusLastBoardSearchResult();
+      await focusLastBoardSearchResult();
       return;
     }
 

@@ -269,7 +269,9 @@ Use the bottom view dock to switch to Table. Click a card title or row to open t
 
 Table includes `Start`, `Due`, `Updated`, and `Created` columns plus list filtering and sorting. Filter to one list, all completed lists, or all lists. Sort by `Updated, oldest first` to find cards you have not touched in a while, or by `Created, oldest first` to find your oldest cards. Search and filters apply first, then the Table sort orders the visible cards.
 
-Use the row checkboxes to select visible cards for bulk actions. After selecting one card, hold `Shift` while checking another row to select the range between them. The header checkbox selects the currently visible rows only. Bulk actions can archive selected cards, move them to another list, add or remove labels, set or clear start dates, and set or clear due dates.
+Table loads more rows as you scroll or move through card titles with the arrow keys. Press `End` on a title to jump to the last matching card.
+
+Use the row checkboxes to select cards for bulk actions. Hold `Shift` while checking another row to select a range. **The header checkbox selects every card matching the current search and filters**, including rows you haven't scrolled to yet. Check the selected count before archiving cards, moving them to another list, changing labels, or setting or clearing dates.
 
 ### Dated Views
 
@@ -467,6 +469,8 @@ Imports copy data into Signboard and leave the original source files where they 
 ## Updates
 
 Signboard checks for updates automatically. You can also choose `Check for Updates...` from the Signboard app menu on macOS or the Help menu on Windows and Linux. The native update dialog converts the GitHub release body from HTML or Markdown into readable plain text and omits the release's download-link section. Use `View changelog` to open the complete release page.
+
+On macOS, if the menu shows no prompt or a downloaded update never installs, check whether Claude Desktop or another MCP client starts Signboard with `--mcp-server`. [Switch the client to the headless server](../MCP_README.md#migrating-an-older-mac-setup) so it can access your boards without keeping the desktop app running.
 
 When reporting a problem, use **Copy Build Details** in About to include the release version, build ID, and source fingerprint. A warning about unreadable cards means the displayed board may be incomplete; check the reported files before treating missing cards as deleted.
 

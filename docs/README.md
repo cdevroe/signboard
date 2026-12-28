@@ -9,6 +9,7 @@ Signboard 1.7.9 reduces repeated work when loading boards and checking due dates
 | What you want to do | Start here |
 | --- | --- |
 | Use boards, cards, Planner, Appearance, or Obsidian integration | [Using Signboard](./using-signboard.md) |
+| Navigate large tables and select all matching cards | [Table controls](./using-signboard.md#table) |
 | Work from a terminal or write scripts | [Signboard CLI](./signboard-cli.md) |
 | Connect an AI agent and give it structured board tools | [MCP Server](../MCP_README.md) |
 | Inspect card metadata, back up boards, or restore a copy | [File format and backups](./file-format.md) |

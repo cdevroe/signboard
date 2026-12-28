@@ -21,6 +21,9 @@ const BOARD_TABLE_SORT_OPTIONS = Object.freeze([
   { value: 'title-asc', label: 'Title, A-Z' },
 ]);
 
+// Rows load in batches while scrolling, like Archive results.
+const BOARD_TABLE_ROW_BATCH_SIZE = 80;
+const BOARD_TABLE_ROW_LOAD_MARGIN = '1200px';
 const BOARD_TABLE_LIST_FILTER_ALL = 'all';
 const BOARD_TABLE_LIST_FILTER_COMPLETED = 'completed';
 const BOARD_TABLE_LIST_FILTER_PREFIX = 'list:';
@@ -1370,6 +1373,48 @@ async function createBoardTableRow(entry, listOptions, visibleEntries) {
   return row;
 }
 
+async function initializeBoardTableRowLoading(tbody, visibleCards, listOptions, loadedRowCount) {
+  let observer;
+  const onRowVisible = ([edge]) => {
+    if (edge.isIntersecting && tbody.isConnected && edge.target === tbody.lastElementChild) {
+      tbody.loadNextRows();
+    }
+  };
+
+  let pending = Promise.resolve();
+  const loadRows = (rowCount) => {
+    pending = pending.then(async () => {
+      const entries = visibleCards.slice(tbody.children.length, rowCount);
+      if (!entries.length) return;
+      const rows = await Promise.all(
+        entries.map((entry) => createBoardTableRow(entry, listOptions, visibleCards)),
+      );
+      // Scrolling and keyboard navigation share the same end-of-batch marker.
+      observer?.disconnect();
+      for (const row of rows) {
+        // Screen readers count the header as row 1.
+        row.setAttribute('aria-rowindex', String(tbody.children.length + 2));
+        tbody.appendChild(row);
+      }
+      if (tbody.children.length < visibleCards.length) {
+        observer ??= new IntersectionObserver(onRowVisible, {
+          rootMargin: BOARD_TABLE_ROW_LOAD_MARGIN,
+          scrollMargin: BOARD_TABLE_ROW_LOAD_MARGIN,
+        });
+        observer.observe(tbody.lastElementChild);
+      }
+      if (typeof feather !== 'undefined' && feather && typeof feather.replace === 'function') {
+        feather.replace();
+      }
+    });
+    return pending;
+  };
+  tbody.loadNextRows = () => loadRows(tbody.children.length + BOARD_TABLE_ROW_BATCH_SIZE);
+  tbody.loadAllRows = () => loadRows(visibleCards.length);
+
+  await loadRows(Math.max(BOARD_TABLE_ROW_BATCH_SIZE, loadedRowCount));
+}
+
 function createBoardTableSummary(visibleCount, totalCount) {
   const summary = document.createElement('p');
   summary.className = 'board-table-summary';
@@ -1469,16 +1514,13 @@ async function renderTableBoard(boardRoot, listsWithCards) {
 
   const table = document.createElement('table');
   table.className = 'board-table';
+  table.setAttribute('aria-rowcount', String(visibleCards.length + 1));
   table.appendChild(createBoardTableHeader(visibleCards));
 
   const tbody = document.createElement('tbody');
-  const rows = await Promise.all(
-    visibleCards.map((entry) => createBoardTableRow(entry, listOptions, visibleCards)),
-  );
-
-  for (const row of rows) {
-    tbody.appendChild(row);
-  }
+  // Selecting a card redraws the table. Keep the rows already scrolled into view.
+  const loadedRowCount = document.querySelectorAll('#board .board-table-row').length;
+  await initializeBoardTableRowLoading(tbody, visibleCards, listOptions, loadedRowCount);
 
   table.appendChild(tbody);
   scrollWrap.appendChild(table);

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "version": "1.7.10",
-  "buildId": "20261223.3",
-  "channel": "release",
-  "builtAt": "2026-12-23T12:30:52.252Z",
-  "sourceFingerprint": "6ed12674d92535ee6bf73dab75c93afd5ced82fad6da1fde692c8061fd455222",
-  "sourceFileCount": 180,
-  "commit": "14db770e611119456f76f225a2620477e168274f",
+  "buildId": "20261228.2",
+  "channel": "development",
+  "builtAt": "2026-12-28T14:10:26.553Z",
+  "sourceFingerprint": "728147b4470891764626eac902b7a9734174f0545cb1f06e6b8425898cb69acd",
+  "sourceFileCount": 181,
+  "commit": "f00750323bb4244a5fb1ce8b4cb102252ac958b6",
   "dirty": true
 }
