@@ -8,7 +8,7 @@ async function createListElement(name, listPath, cardNames, options = {}) {
   const listName = document.createElement('span');
   listName.setAttribute('contenteditable',true);
   listName.setAttribute('data-listpath',listPath);
-  listName.textContent = name.replace(/^\d+-/, '').replace(/(?:-[^-]{5}|-stock)$/, '');
+  listName.textContent = getListElementDisplayName(name);
   listName.id = typeof createStableDomId === 'function'
     ? createStableDomId('list-name', listPath)
     : '';
@@ -69,19 +69,8 @@ async function createListElement(name, listPath, cardNames, options = {}) {
   cardsEl.setAttribute('aria-label', `${listName.textContent || 'List'} cards`);
   listEl.appendChild(cardsEl);
 
-  const cardItems = Array.isArray(cardNames) ? cardNames : [];
-  const cardElements = await Promise.all(
-    cardItems.map((cardItem) => {
-      const cardPath = typeof getBoardSnapshotCardPath === 'function'
-        ? getBoardSnapshotCardPath(listPath, cardItem)
-        : `${listPath}/${cardItem}`;
-      return createCardElement(cardPath, { cardRecord: cardItem });
-    })
-  );
-
-  for (const cardEl of cardElements) {
-    cardsEl.appendChild(cardEl);
-  }
+  const prepareCards = (nextCards) => prepareListCards(cardsEl, listPath, nextCards);
+  (await prepareCards(cardNames))();
 
   const initializeSortable = () => {
     if (typeof Sortable !== 'function') {
@@ -100,6 +89,10 @@ async function createListElement(name, listPath, cardNames, options = {}) {
             .map((card) => card.getAttribute('data-path'))
             .filter(Boolean);
 
+          // The save updates these cards in place, so later redraws must not reuse them.
+          if (typeof forgetRenderedBoards === 'function') {
+            forgetRenderedBoards();
+          }
           window.cardOrderInProgress = (window.cardOrderInProgress || 0) + 1;
           try {
             if (!window.board || typeof window.board.reorderCardsInList !== 'function') {
@@ -141,11 +134,58 @@ async function createListElement(name, listPath, cardNames, options = {}) {
     return {
       listEl,
       initializeSortable,
+      prepareCards: async (nextCards) => {
+        const commitCards = await prepareCards(nextCards);
+        return () => {
+          commitCards();
+          // Drop a list name edit that was never saved, as a rebuild would.
+          const displayName = getListElementDisplayName(name);
+          if (listName !== document.activeElement && listName.textContent !== displayName) {
+            listName.textContent = displayName;
+          }
+        };
+      },
     };
   }
 
   initializeSortable();
   return listEl;
+}
+
+function getListElementDisplayName(name) {
+  return name.replace(/^\d+-/, '').replace(/(?:-[^-]{5}|-stock)$/, '');
+}
+
+// Builds only new and changed cards and keeps the other elements in place.
+// The page is untouched until the returned function runs, so a render that has
+// been superseded meanwhile can be dropped.
+async function prepareListCards(cardsEl, listPath, cardNames) {
+  const existing = new Map(Array.from(cardsEl.children || []).map((cardEl) => [cardEl.dataset.path, cardEl]));
+  const cardItems = Array.isArray(cardNames) ? cardNames : [];
+  const cardElements = await Promise.all(cardItems.map((cardItem) => {
+    const cardPath = typeof getBoardSnapshotCardPath === 'function'
+      ? getBoardSnapshotCardPath(listPath, cardItem)
+      : `${listPath}/${cardItem}`;
+    const cardEl = existing.get(cardPath);
+    // Sortable leaves its drag classes on a card when a redraw interrupts the drag.
+    return cardEl && cardItem.revision && cardEl.signboardRevision === cardItem.revision
+      && !cardEl.classList.contains('card-sortable--chosen')
+      ? cardEl
+      : createCardElement(cardPath, { cardRecord: cardItem });
+  }));
+
+  return () => {
+    const kept = new Set(cardElements);
+    for (const cardEl of Array.from(cardsEl.children || [])) {
+      if (!kept.has(cardEl)) cardEl.remove();
+    }
+    let next = cardsEl.firstElementChild;
+    for (const cardEl of cardElements) {
+      if (cardEl === next) next = next.nextElementSibling;
+      else cardsEl.insertBefore(cardEl, next);
+      cardEl.updateSignboardFilter();
+    }
+  };
 }
 
 async function renameList( e ) {

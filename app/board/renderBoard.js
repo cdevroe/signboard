@@ -22,6 +22,7 @@ function getBoardRenderState() {
     window.__boardRenderState = {
       requestId: 0,
       activeSortables: [],
+      renderedBoards: new Map(),
     };
   }
 
@@ -56,6 +57,53 @@ function storeBoardSortables(sortables) {
 
 function isCurrentBoardRenderRequest(requestId) {
   return getBoardRenderState().requestId === requestId;
+}
+
+// Everything outside a card's own file that changes how the card looks.
+function getBoardContentKey() {
+  return JSON.stringify([
+    getBoardLabels(),
+    getBoardWorkflowSettings(),
+    getBoardThemeMode(),
+    formatLocalIsoDate(new Date()),
+  ]);
+}
+
+const MAX_RENDERED_BOARDS = 3;
+
+// Recent boards keep their list elements, so a redraw or a switch back only
+// builds the cards that changed.
+async function buildBoardLists(boardRoot, listsWithCards) {
+  const contentKey = getBoardContentKey();
+  const { renderedBoards } = getBoardRenderState();
+  const previous = renderedBoards.get(boardRoot);
+  const reusable = new Map(previous && previous.contentKey === contentKey
+    ? previous.lists.map((list) => [list.listEl.dataset.path, list])
+    : []);
+  const lists = await Promise.all(listsWithCards.map(async ({ listName, listPath, cards }) => {
+    const existing = reusable.get(listPath);
+    reusable.delete(listPath); // Folders that differ only by a trailing space share this path.
+    return existing
+      ? { ...existing, commitCards: await existing.prepareCards(cards) }
+      : createListElement(listName, listPath, cards, { deferSortableInit: true });
+  }));
+  // A card was dropped meanwhile. Build again without the cards it may touch.
+  return getBoardRenderState().renderedBoards === renderedBoards
+    ? { contentKey, lists }
+    : buildBoardLists(boardRoot, listsWithCards);
+}
+
+function forgetRenderedBoards() {
+  getBoardRenderState().renderedBoards = new Map();
+}
+
+function rememberRenderedBoard(boardRoot, rendered) {
+  const { renderedBoards } = getBoardRenderState();
+  renderedBoards.delete(boardRoot);
+  renderedBoards.set(boardRoot, rendered);
+  if (renderedBoards.size > MAX_RENDERED_BOARDS) {
+    renderedBoards.delete(renderedBoards.keys().next().value);
+  }
 }
 
 function syncBoardViewLayout(boardEl, activeBoardView) {
@@ -410,31 +458,16 @@ async function renderBoard() {
       return;
     }
 
-    const listBuilds = await Promise.all(
-      listsWithCards.map(({ listName, listPath, cards }) => createListElement(listName, listPath, cards, {
-        deferSortableInit: true,
-      }))
-    );
+    const rendered = await buildBoardLists(boardRoot, listsWithCards);
 
     if (!isCurrentBoardRenderRequest(requestId)) {
       return;
     }
 
-    const stagingEl = document.createElement('div');
-    const nextSortables = [];
-
-    for (const listBuild of listBuilds) {
-      const listEl = listBuild && listBuild.listEl
-        ? listBuild.listEl
-        : listBuild;
-      if (!listEl) {
-        continue;
-      }
-
-      stagingEl.appendChild(listEl);
-      if (listBuild && typeof listBuild.initializeSortable === 'function') {
-        nextSortables.push(listBuild.initializeSortable);
-      }
+    rememberRenderedBoard(boardRoot, rendered);
+    const listBuilds = rendered.lists;
+    for (const { commitCards } of listBuilds) {
+      if (commitCards) commitCards();
     }
 
     if (boardNameEl) {
@@ -443,14 +476,18 @@ async function renderBoard() {
     renderBoardTabs();
     syncBoardViewLayout(boardEl, activeBoardView);
     destroyBoardSortables();
-    boardEl.replaceChildren(...Array.from(stagingEl.childNodes));
+    const listElements = listBuilds.map(({ listEl }) => listEl);
+    if (listElements.length !== boardEl.childNodes.length
+      || listElements.some((listEl, index) => listEl !== boardEl.childNodes[index])) {
+      boardEl.replaceChildren(...listElements);
+    }
     if (typeof playPendingWorkspaceBoardTransition === 'function') {
       playPendingWorkspaceBoardTransition();
     }
 
     const activeSortables = [];
     if (typeof Sortable === 'function') {
-      for (const initializeSortable of nextSortables) {
+      for (const { initializeSortable } of listBuilds) {
         const sortable = initializeSortable();
         if (sortable) {
           activeSortables.push(sortable);
