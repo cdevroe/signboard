@@ -99,7 +99,8 @@ test('Table loads rows while scrolling and still selects, sorts and navigates ev
   await expect(page.locator('.board-table-summary')).toHaveText(`${CARDS_PER_LIST * 2} cards`);
   expect(await rows.count()).toBeLessThan(CARDS_PER_LIST * 2);
 
-  await rows.last().scrollIntoViewIfNeeded();
+  // The card written above can still cause a redraw that replaces the row.
+  await expect(() => rows.last().scrollIntoViewIfNeeded({ timeout: 1000 })).toPass();
   await expect.poll(() => rows.count()).toBeGreaterThan(100);
   await expect(page.locator('.board-table')).toHaveAttribute('aria-rowcount', String(CARDS_PER_LIST * 2 + 1));
   await expect(rows.nth(99)).toHaveAttribute('aria-rowindex', '101');
