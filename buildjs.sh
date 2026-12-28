@@ -13,6 +13,7 @@ cat \
   app/utilities/accessibility.js \
   app/utilities/cardDragTilt.js \
   app/utilities/cardTimestamps.js \
+  app/utilities/featherIcons.js \
   app/utilities/linkedObjects.js \
   app/appSettings.js \
   app/board/boardLabels.js \

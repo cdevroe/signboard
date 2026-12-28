@@ -483,12 +483,7 @@ function focusPlannerSearchResultButton(button) {
     button.focus();
   }
 
-  if (typeof button.scrollIntoView === 'function') {
-    button.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-    });
-  }
+  scrollBoardSearchResultIntoView(button);
 
   return true;
 }
@@ -877,10 +872,12 @@ function buildPlannerAgendaPlacements(cardEntries) {
   });
 }
 
+const plannerCardCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
+
 function comparePlannerTemporalCards(a, b) {
   const sourceA = `${String(a.boardDisplayName || '')}\n${String(a.listDisplayName || '')}\n${String(a.temporalDisplayTitle || a.title || '')}`;
   const sourceB = `${String(b.boardDisplayName || '')}\n${String(b.listDisplayName || '')}\n${String(b.temporalDisplayTitle || b.title || '')}`;
-  return sourceA.localeCompare(sourceB, undefined, { sensitivity: 'base' });
+  return plannerCardCollator.compare(sourceA, sourceB);
 }
 
 async function collectPlannerCardsForBoard(boardRoot) {
