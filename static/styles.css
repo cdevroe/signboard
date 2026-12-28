@@ -2373,6 +2373,33 @@ body.board-empty main#board {
   background: color-mix(in oklab, var(--bg-card) 75%, #fecaca);
 }
 
+/* Off-screen cards skip style, layout and paint. The clip margin keeps shadows
+   and the hover lift visible outside the card box. */
+.card,
+.board-calendar-card,
+.board-this-week-card,
+.planner-list-card {
+  content-visibility: auto;
+  overflow-clip-margin: 16px;
+}
+
+.card {
+  contain-intrinsic-size: auto 116px;
+}
+
+.board-calendar-card,
+.board-this-week-card,
+.planner-list-card {
+  contain-intrinsic-size: auto 72px;
+}
+
+/* The dragged copy has a larger shadow and tilts outside its box. */
+.card-sortable--chosen,
+.card-sortable--dragging,
+.card-sortable--fallback {
+  content-visibility: visible;
+}
+
 /* Lists (columns) */
 .list {
   cursor: grab;
