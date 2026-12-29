@@ -151,6 +151,18 @@ test('Table arrow keys cross the loaded rows without wrapping or loading everyth
   await expect(page.locator('.board-table-card-title-button:focus')).toHaveText('Card 0-0');
 });
 
+test('closing a board releases the cards it had read', async ({ page }) => {
+  const remembered = await page.evaluate(async () => {
+    await renderBoard();
+    const before = rememberedSnapshotLists.size;
+    const reading = readBoardSnapshotForRender(window.boardRoot, { includeTaskItems: true }).catch(() => {});
+    await Promise.all([closeBoardTab(window.boardRoot), reading]);
+    return { before, after: rememberedSnapshotLists.size };
+  });
+  expect(remembered.before).toBeGreaterThan(0);
+  expect(remembered.after).toBe(0);
+});
+
 test('a date change that could not be saved is gone after a redraw', async ({ page, boardRoot }) => {
   test.skip(process.platform === 'win32', 'Uses a read-only folder.');
   const dates = page.locator('.list').first().getByRole('button', { name: /^Due .*Change dates/ });

@@ -108,6 +108,9 @@ function getStoredOpenBoards() {
 function setStoredOpenBoards(openBoards) {
     const sanitizedOpenBoards = sanitizeOpenBoards(openBoards);
     localStorage.setItem(OPEN_BOARDS_STORAGE_KEY, JSON.stringify(sanitizedOpenBoards));
+    if (typeof forgetClosedBoardSnapshots === 'function') {
+        forgetClosedBoardSnapshots(sanitizedOpenBoards);
+    }
     syncOpenBoardsStateSnapshot();
 }
 

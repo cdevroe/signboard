@@ -22,6 +22,9 @@ nodeFs.stat = (target, done) => {
     done(error, stats);
   });
 };
+let clockOffset = 0;
+const originalNow = performance.now.bind(performance);
+performance.now = () => originalNow() + clockOffset;
 const { forgetCachedCards, readBoardSnapshot } = require('../lib/boardSnapshot');
 
 const OLD = new Date(Date.now() - 60_000);
@@ -80,6 +83,32 @@ async function main() {
       forgetCachedCards(changedPath);
       assert.deepEqual(titles(await read(kept)), [title, 'Beta']);
       kept[list] = (await read()).lists[0].revision;
+    }
+    // A network drive may never send the event. The edit still shows after a while.
+    await write(card, 'Lambd');
+    assert.equal((await read(kept)).lists[0].unchanged, true);
+    clockOffset += 30_000;
+    assert.deepEqual(titles(await read(kept)), ['Lambd', 'Beta']);
+    kept[list] = (await read()).lists[0].revision;
+    await write(card, 'Omicr');
+    assert.equal((await read(kept)).lists[0].unchanged, true); // Kept again.
+    forgetCachedCards(card);
+    // Slow older reads must not bring back what a newer one has replaced.
+    const readWhile = (run) => {
+      afterStat = { target: other, run: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50)); // The card itself has been read by now.
+        await run();
+      } };
+      return read();
+    };
+    for (const [title, prepare] of [['Sigma', () => { clockOffset += 30_000; }], ['Kappa', () => forgetCachedCards()]]) {
+      await read();
+      prepare();
+      await readWhile(() => readWhile(async () => {
+        await write(card, title);
+        assert.deepEqual(titles(await read()), [title, 'Beta']);
+      }));
+      assert.deepEqual(titles(await read()), [title, 'Beta']);
     }
     // A name that also fits another card or a list must not hide the edited card.
     for (const [title, twin, changedName] of [
@@ -193,7 +222,7 @@ async function main() {
   } finally {
     await fs.rm(board, { recursive: true, force: true });
   }
-  console.log('Snapshot reuse regressions passed (fresh, slow server clock, change events, same-size, replaced, renamed, removed, swapped, damaged and unreadable cards).');
+  console.log('Snapshot reuse regressions passed (fresh, slow server clock, change events, missed events, same-size, replaced, renamed, removed, swapped, damaged and unreadable cards).');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

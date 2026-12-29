@@ -80,7 +80,8 @@ const rememberedSnapshotLists = new Map();
 
 async function readChangedBoardSnapshot(boardRoot, options) {
   const key = JSON.stringify([boardRoot, options]);
-  const known = rememberedSnapshotLists.get(key) || new Map();
+  const previous = rememberedSnapshotLists.get(key);
+  const known = previous || new Map();
   const knownListRevisions = Object.fromEntries([...known].map(([listPath, list]) => [listPath, list.revision]));
   const snapshot = await window.board.readBoardSnapshot(boardRoot, { ...options, knownListRevisions });
   if (!snapshot || !Array.isArray(snapshot.lists)) {
@@ -88,12 +89,25 @@ async function readChangedBoardSnapshot(boardRoot, options) {
   }
 
   const lists = snapshot.lists.map((list) => (list && list.unchanged ? known.get(list.listPath) : list));
+  // Another read may have finished first, or the board may have been closed.
+  const isLatest = rememberedSnapshotLists.get(key) === previous
+    && (typeof getStoredOpenBoards !== 'function' || getStoredOpenBoards().includes(normalizeBoardPath(boardRoot)));
   rememberedSnapshotLists.delete(key);
-  rememberedSnapshotLists.set(key, new Map(lists.filter((list) => list && list.revision).map((list) => [list.listPath, list])));
+  if (isLatest) {
+    rememberedSnapshotLists.set(key, new Map(lists.filter((list) => list && list.revision).map((list) => [list.listPath, list])));
+  }
   if (rememberedSnapshotLists.size > MAX_REMEMBERED_SNAPSHOTS) {
     rememberedSnapshotLists.delete(rememberedSnapshotLists.keys().next().value);
   }
   return { ...snapshot, lists };
+}
+
+function forgetClosedBoardSnapshots(openBoards) {
+  for (const key of rememberedSnapshotLists.keys()) {
+    if (!openBoards.includes(normalizeBoardPath(JSON.parse(key)[0]))) {
+      rememberedSnapshotLists.delete(key);
+    }
+  }
 }
 
 function normalizeBoardSnapshot(boardRoot, snapshot = {}) {
