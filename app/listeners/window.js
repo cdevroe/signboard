@@ -333,6 +333,9 @@ function focusBoardSearchInput() {
     return true;
 }
 
+// Opening Settings sets the focus one frame later.
+let isBoardSettingsFocusPending = false;
+
 async function openBoardSettingsFromShortcut(panel) {
     if (!window.boardRoot) {
         return false;
@@ -346,6 +349,11 @@ async function openBoardSettingsFromShortcut(panel) {
         if (panel === 'colors') {
             setActiveBoardSettingsPanel('colors');
             boardColorSchemePicker.focus();
+            if (isBoardSettingsFocusPending) {
+                window.requestAnimationFrame(() => {
+                    if (isBoardSettingsModalOpen()) boardColorSchemePicker.focus();
+                });
+            }
         }
         return true;
     }
@@ -363,6 +371,10 @@ async function openBoardSettingsFromShortcut(panel) {
         openBoardSettingsModal(panel === 'colors'
             ? { panel: 'colors', initialFocus: '#boardColorSchemeSearch' }
             : {});
+        isBoardSettingsFocusPending = true;
+        window.requestAnimationFrame(() => {
+            isBoardSettingsFocusPending = false;
+        });
         return true;
     }
 

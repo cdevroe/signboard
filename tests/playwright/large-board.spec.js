@@ -15,7 +15,27 @@ function cardText(list, index) {
   return `---\ntitle: Card ${list}-${index}\ndue: 2026-04-05\nlabels: [one, two]\n---\nNotes for card ${list}-${index}\n- [ ] Task\n`;
 }
 
+// Reports the same old timestamps for every card, like an edit that restores them,
+// and lets a test break the folder watchers.
+const FREEZE_CARD_TIMESTAMPS = `
+  const fs = require('fs');
+  const stat = fs.stat;
+  const changedAt = Date.now() - 72 * 60 * 60 * 1000;
+  fs.stat = (target, done) => stat(target, (error, stats) => {
+    if (stats && String(target).endsWith('.md')) Object.assign(stats, { mtimeMs: changedAt, ctimeMs: changedAt });
+    done(error, stats);
+  });
+  const watch = fs.watch;
+  global.testWatchers = [];
+  fs.watch = (...args) => {
+    const watcher = watch(...args);
+    global.testWatchers.push(watcher);
+    return watcher;
+  };
+`;
+
 const test = base.extend({
+  freezeCardTimestamps: [false, { option: true }],
   boardRoot: async ({}, use) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'signboard-large-board-'));
     const boardRoot = path.join(root, 'Large Board');
@@ -27,17 +47,23 @@ const test = base.extend({
     await use(boardRoot);
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5 });
   },
-  page: async ({ boardRoot }, use) => {
+  app: async ({ boardRoot, freezeCardTimestamps }, use) => {
     const userDataDir = path.join(path.dirname(boardRoot), 'profile');
     await fs.mkdir(userDataDir);
     await fs.writeFile(path.join(userDataDir, 'trusted-board-roots.json'), JSON.stringify([boardRoot]));
+    const preload = path.join(userDataDir, 'freeze-card-timestamps.js');
+    await fs.writeFile(preload, FREEZE_CARD_TIMESTAMPS);
     const virtualDisplay = process.platform === 'linux' && process.env.SIGNBOARD_PLAYWRIGHT_VIRTUAL_DESKTOP === '1';
     const app = await electron.launch({
       executablePath: require('electron'),
-      args: [...(virtualDisplay ? ['--ozone-platform=x11'] : []), '.'],
+      args: [...(virtualDisplay ? ['--ozone-platform=x11'] : []), ...(freezeCardTimestamps ? ['-r', preload] : []), '.'],
       cwd: path.resolve(__dirname, '../..'),
       env: { ...process.env, SIGNBOARD_USER_DATA_DIR: userDataDir, SIGNBOARD_TEST_DISABLE_FAVICON_FETCH: '1' },
     });
+    await use(app);
+    await app.close();
+  },
+  page: async ({ app, boardRoot }, use) => {
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.waitForSelector('#board');
@@ -49,9 +75,14 @@ const test = base.extend({
     await page.reload();
     await expect(page.locator('.list')).toHaveCount(LISTS.length);
     await use(page);
-    await app.close();
   },
 });
+
+// Cards written moments ago are read again on every redraw. Get past that.
+async function waitUntilUnchanged(page) {
+  await page.waitForTimeout(2600);
+  await page.evaluate(() => renderBoard());
+}
 
 test('search and keyboard navigation reach cards that start off screen', async ({ page }) => {
   await page.locator('#boardSearchInput').fill('0-19');
@@ -63,6 +94,7 @@ test('search and keyboard navigation reach cards that start off screen', async (
 
 test('Table loads rows while scrolling and still selects, sorts and navigates every card', async ({ page, boardRoot }) => {
   await fs.writeFile(path.join(boardRoot, cardFile(1, 150)), cardText(1, 150).replace('Card 1-150', 'Aardvark'));
+  await waitUntilUnchanged(page); // A late redraw would replace the rows and drop the focus.
   await page.evaluate(() => { setActiveBoardView('table', { render: false }); return renderBoard(); });
   const rows = page.locator('.board-table-row');
   await expect(page.locator('.board-table-summary')).toHaveText(`${CARDS_PER_LIST * 2} cards`);
@@ -117,4 +149,83 @@ test('Table arrow keys cross the loaded rows without wrapping or loading everyth
   await expect(page.locator('.board-table-card-title-button:focus')).toHaveText('Card 1-199');
   await page.locator('.board-table-card-title-button:focus').press('ArrowDown');
   await expect(page.locator('.board-table-card-title-button:focus')).toHaveText('Card 0-0');
+});
+
+test('closing a board releases the cards it had read', async ({ page }) => {
+  const remembered = await page.evaluate(async () => {
+    await renderBoard();
+    const before = rememberedSnapshotLists.size;
+    const reading = readBoardSnapshotForRender(window.boardRoot, { includeTaskItems: true }).catch(() => {});
+    await Promise.all([closeBoardTab(window.boardRoot), reading]);
+    return { before, after: rememberedSnapshotLists.size };
+  });
+  expect(remembered.before).toBeGreaterThan(0);
+  expect(remembered.after).toBe(0);
+});
+
+test('a date change that could not be saved is gone after a redraw', async ({ page, boardRoot }) => {
+  test.skip(process.platform === 'win32', 'Uses a read-only folder.');
+  const dates = page.locator('.list').first().getByRole('button', { name: /^Due .*Change dates/ });
+  await waitUntilUnchanged(page);
+  const listPath = path.join(boardRoot, LISTS[0]);
+  await fs.chmod(listPath, 0o555);
+  try {
+    await dates.first().click();
+    const failed = page.waitForEvent('pageerror');
+    await page.getByRole('button', { name: 'Clear due date' }).click();
+    await failed;
+    await page.evaluate(() => renderBoard());
+    await expect(dates).toHaveCount(CARDS_PER_LIST);
+  } finally {
+    await fs.chmod(listPath, 0o755);
+  }
+});
+
+test.describe('with card timestamps that never change', () => {
+  test.use({ freezeCardTimestamps: true });
+
+  const firstCard = (page, list) => page.locator('.list').nth(list).locator('.card-title-button').first();
+  const edit = (boardRoot, list, listName, title) => fs.writeFile(
+    path.join(boardRoot, listName, path.basename(cardFile(list, 0))),
+    cardText(list, 0).replace(`Card ${list}-0`, title),
+  );
+
+  test('an edit of the same size made by another program shows up', async ({ page, boardRoot }) => {
+    await waitUntilUnchanged(page);
+    await edit(boardRoot, 0, LISTS[0], 'Edit 0-0');
+    await expect(firstCard(page, 0)).toHaveText('Edit 0-0');
+
+    // The lists change places. Later events must still be about the right one.
+    await fs.rename(path.join(boardRoot, LISTS[0]), path.join(boardRoot, 'next'));
+    await fs.rename(path.join(boardRoot, LISTS[1]), path.join(boardRoot, LISTS[0]));
+    await fs.rename(path.join(boardRoot, 'next'), path.join(boardRoot, LISTS[1]));
+    await expect(firstCard(page, 0)).toHaveText('Card 1-0');
+    await waitUntilUnchanged(page);
+    await edit(boardRoot, 1, LISTS[0], 'Edit 1-0');
+    await expect(firstCard(page, 0)).toHaveText('Edit 1-0');
+  });
+
+  test('a redraw shows edits in lists that are not watched reliably', async ({ app, page, boardRoot }) => {
+    test.skip(process.platform !== 'linux', 'Only Linux watches each list separately.');
+    // Another folder takes the place of a list, but its watcher stays with the old one.
+    const listPath = path.join(boardRoot, LISTS[0]);
+    await fs.cp(listPath, path.join(boardRoot, '..', 'copy'), { recursive: true });
+    await fs.rename(listPath, path.join(boardRoot, '..', 'old'));
+    await fs.rename(path.join(boardRoot, '..', 'copy'), listPath);
+    await waitUntilUnchanged(page);
+    await edit(boardRoot, 0, LISTS[0], 'Edit 0-0');
+    await page.evaluate(() => renderBoard());
+    await expect(firstCard(page, 0)).toHaveText('Edit 0-0');
+
+    await page.reload(); // Watch both lists from the start again.
+    await expect(page.locator('.list')).toHaveCount(LISTS.length);
+    await waitUntilUnchanged(page);
+    await app.evaluate(() => global.testWatchers.forEach((watcher) => {
+      watcher.close();
+      watcher.emit('error', new Error('Injected watcher error'));
+    }));
+    await edit(boardRoot, 1, LISTS[1], 'Edit 1-0');
+    await page.evaluate(() => renderBoard());
+    await expect(firstCard(page, 1)).toHaveText('Edit 1-0');
+  });
 });

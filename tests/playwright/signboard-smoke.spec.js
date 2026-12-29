@@ -4693,6 +4693,38 @@ test('color scheme search filters names and applies only a chosen result', async
   await expect.poll(() => page.evaluate(async () => (await window.board.readBoardSettings(window.boardRoot)).colorScheme)).toBe('lavender');
 });
 
+test('color scheme shortcut keeps the search focused while Settings is still opening', async ({ page }) => {
+  await expect(page.locator('#board')).toBeVisible();
+  await page.evaluate(async () => {
+    await openBoardSettingsFromShortcut();
+    await openBoardSettingsFromShortcut('colors'); // Before the focus set by opening Settings.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const search = page.getByRole('combobox', { name: 'Color scheme', exact: true });
+  await expect(search).toBeFocused();
+
+  // Both shortcuts can also be waiting for the same settings before either opens.
+  await page.evaluate(() => closeBoardSettingsModal());
+  await expect(page.locator('#modalBoardSettings')).toBeHidden();
+  await page.evaluate(async () => {
+    openBoardSettingsModal();
+    openBoardSettingsModal({ panel: 'colors', initialFocus: '#boardColorSchemeSearch' });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await expect(search).toBeFocused();
+
+  // Once Settings is open, the search is focused at once and gets the next key.
+  await page.evaluate(() => closeBoardSettingsModal());
+  await expect(page.locator('#modalBoardSettings')).toBeHidden();
+  const focused = await page.evaluate(async () => {
+    await openBoardSettingsFromShortcut();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    openBoardSettingsFromShortcut('colors');
+    return document.activeElement.id;
+  });
+  expect(focused).toBe('boardColorSchemeSearch');
+});
+
 test('native color scheme command closes a Planner card and targets the selected board', async ({ electronApp, boardRoot }) => {
   const { page, boardRoots } = await prepareOpenBoardsPage(electronApp, boardRoot, ['Other Board']);
   const sourceRoot = normalizeBoardRoot(boardRoots[0]);
